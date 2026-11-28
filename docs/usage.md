@@ -2,9 +2,9 @@
 
 [返回首页](../README.md)
 
-安装和首次连接模型见 [README](../README.md#开始使用)。这里说明会话中的常用操作、运行设置和扩展方式。
+安装和启动步骤见 [README](../README.md#开始使用)。这里说明会话中的常用操作、模型配置和扩展方式。
 
-[日常使用](#日常使用) · [模型配置](#模型配置) · [权限与沙箱](#权限与沙箱) · [记忆](#记忆) · [持续目标](#持续目标) · [脚本运行](#脚本运行) · [桌面操作](#桌面操作) · [扩展](#扩展)
+[日常使用](#日常使用) · [macOS 桌面端](#macos-桌面端) · [模型配置](#模型配置) · [权限与沙箱](#权限与沙箱) · [记忆](#记忆) · [持续目标](#持续目标) · [脚本运行](#脚本运行) · [桌面操作](#桌面操作) · [扩展](#扩展)
 
 ## 日常使用
 
@@ -57,9 +57,48 @@ macOS 图片粘贴使用 **Control+V**。普通聊天的滚轮滚动由 TUI 处�
 
 项目约定可以写进 `AGENTS.md`。ccdp 也读取用户级 `~/.ccdp/AGENTS.md` 和项目级 `.ccdp/AGENTS.md`；`/init` 可创建项目指令文件。
 
+## macOS 桌面端
+
+按 `⌘,` 打开「设置」，在「模型供应商」里填写 API 地址、协议、密钥和模型 ID。「通用」里可以选择默认模型、备用模型和权限模式。按 `⌘S` 保存后，新配置从下一次模型请求起生效。通过 Finder 启动时，若密钥只在终端通过 `export` 设置，请从同一终端启动应用，或在设置中直接填写密钥。
+
+按 `⌘O` 打开项目，按 `⌘N` 新建会话。`Enter` 发送消息，`Shift+Enter` 换行。侧栏可以搜索和恢复历史会话，对话中可以查看工具输出、处理审批和打开子任务。图片粘贴、斜杠命令面板和 diff 审阅请在终端使用。
+
+项目名旁的「… → 编辑项目」可以修改侧栏显示名、查看工作目录和会话数。「项目指令」可以编辑仓库的 `AGENTS.md` 或 `.ccdp/AGENTS.md`。项目的置顶、折叠状态和显示名会在下次启动时恢复。
+
+在「自定义」里可以管理插件、技能和 MCP 服务。「技能」支持按名称或说明搜索、按个人或项目筛选，也可以从含 `SKILL.md` 的目录导入技能。「插件」可以从本地目录安装或卸载技能型插件。插件根目录需包含 `.codex-plugin/plugin.json` 和 `skills/<技能名>/SKILL.md`，安装位置是 `~/.ccdp/skills/.plugins/`，其中的技能也可在终端使用。项目菜单的「当前项目的扩展」列出 MCP 服务、Hooks、自定义工具及其信任状态。
+
+从源码启动桌面端可运行 `go run ./cmd/ccdp-desktop -d /path/to/your/project`。用 `-r <session-id>` 恢复会话，或用 `-config-file <path>` 指定配置。`sh scripts/build-macos.sh` 会校验图标和 ripgrep，打包到 `build/desktop/darwin-arm64/ccdp.app`（Intel Mac 为 `darwin-amd64`）。默认使用本地 ad-hoc 签名，分发签名与公证可在 `mygo.json` 中配置。[桌面端实现与测试](../internal/desktop/README.md)
+
 ## 模型配置
 
 模型按 `provider/model` 选择，供应商的地址、密钥与协议放在同一条配置中。可以同时配置多个供应商，使用 `/model` 或 `ccdp -m <provider/model>` 切换。
+
+首次连接自定义服务时，创建 `~/.ccdp/config.json`。以下示例使用 OpenAI 兼容的 Chat Completions 接口。将 `base_url` 和两处 `my-model` 换成服务商的 API 地址和模型 ID，并按该模型的实际限制填写窗口和输出上限。
+
+```json
+{
+  "model": "my-provider/my-model",
+  "providers": {
+    "my-provider": {
+      "base_url": "https://your-api.example/v1",
+      "api_key_env": "MY_MODEL_API_KEY",
+      "wire_api": "chat",
+      "models": {
+        "my-model": {
+          "context_window": 128000,
+          "max_output_tokens": 8192
+        }
+      }
+    }
+  }
+}
+```
+
+`my-provider` 是自定义的供应商名称。在启动 ccdp 的终端设置示例中指定的密钥环境变量。
+
+```bash
+export MY_MODEL_API_KEY="你的 API 密钥"
+```
 
 | `wire_api` | 协议 |
 | --- | --- |
@@ -80,7 +119,7 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
 <details>
 <summary>常用运行参数配置</summary>
 
-以下运行参数可加入 [README 中的模型配置](../README.md#开始使用)的顶层对象：
+以下运行参数可按需加入上方示例的 JSON 顶层对象。
 
 ```json
 {
