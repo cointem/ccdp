@@ -194,7 +194,7 @@ func sessionRepairAssertImage(t *testing.T, a *Agent, message messages.Message, 
 	if err != nil || !bytes.Equal(got, image) {
 		t.Fatalf("frozen image bytes changed: %v", err)
 	}
-	parts, _, found, err := a.imageContentPartsForMessage(a.services.cfg.Workspace, message, maxAttachmentBytes, a.currentSandbox().ResolveRead)
+	parts, _, found, err := a.imageContentPartsForMessage(message, maxAttachmentBytes)
 	if err != nil || !found {
 		t.Fatalf("cannot construct provider image: %v", err)
 	}

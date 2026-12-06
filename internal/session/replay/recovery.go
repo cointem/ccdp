@@ -175,17 +175,8 @@ func assistantHasCall(message messages.Message, callID string) bool {
 
 // toolResultMessageID is occurrence-scoped.  A provider is allowed to reuse a
 // call ID in a later step, and equal output is not evidence that the two
-// messages are the same conversation entry.  Keep the old content-only shape
-// for legacy facts which have no occurrence identity; all new projections have
-// a turn/step key and therefore cannot collide in the UI or replay cache.
+// messages are the same conversation entry.
 func toolResultMessageID(key toolFactKey, text, status string) string {
-	if key.TurnID == "" && key.StepID == "" {
-		return messages.StableID("tool-result", struct {
-			CallID string
-			Text   string
-			Status string
-		}{CallID: key.CallID, Text: text, Status: status})
-	}
 	return messages.StableID("tool-result", struct {
 		TurnID string
 		StepID string

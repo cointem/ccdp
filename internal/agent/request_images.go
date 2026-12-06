@@ -50,57 +50,6 @@ func (a *Agent) freezeImageAttachments(text string) ([]messages.ImageAttachment,
 	return attachments, nil
 }
 
-// imageContentPartsAtBudget expands local image references while preserving
-// failed references as ordinary text. The byte budget is checked from stat
-// metadata before reading and io.LimitReader caps the allocation if a file
-// grows between stat and read. used is the number of bytes actually attached.
-func imageContentPartsAtBudget(workspaceDir, text string, budget int64, authorize func(string) (string, error)) (parts []llm.ContentPart, used int64, hasImage bool, firstErr error) {
-	matches := markdownImageRe.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		return nil, 0, false, nil
-	}
-	last := 0
-	for _, m := range matches {
-		// Text between the previous marker and this one.
-		if m[0] > last {
-			parts = append(parts, llm.ContentPart{Type: "text", Text: text[last:m[0]]})
-		}
-		marker := text[m[0]:m[1]]
-		path := strings.TrimSpace(text[m[2]:m[3]])
-		part, size, err := imagePartAtBudget(workspaceDir, path, budget-used, authorize)
-		if err == nil && part != nil {
-			parts = append(parts, *part)
-			used += size
-			hasImage = true
-		} else {
-			// Keep the original markdown in the model-visible input. A missing,
-			// oversized, or unreadable image must never disappear silently.
-			parts = append(parts, llm.ContentPart{Type: "text", Text: marker})
-			if firstErr == nil {
-				firstErr = err
-			}
-		}
-		last = m[1]
-	}
-	if last < len(text) {
-		parts = append(parts, llm.ContentPart{Type: "text", Text: text[last:]})
-	}
-	return parts, used, hasImage, firstErr
-}
-
-func imagePartAtBudget(workspaceDir, path string, budget int64, authorize func(string) (string, error)) (*llm.ContentPart, int64, error) {
-	data, mime, err := imageBytesAtBudget(workspaceDir, path, budget, authorize)
-	if err != nil {
-		return nil, 0, err
-	}
-	return &llm.ContentPart{
-		Type: "image_url",
-		ImageURL: &struct {
-			URL string `json:"url"`
-		}{URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)},
-	}, int64(len(data)), nil
-}
-
 func imageBytesAtBudget(workspaceDir, path string, budget int64, authorize func(string) (string, error)) ([]byte, string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	if !imageExts[ext] {
@@ -190,12 +139,10 @@ func imageMediaType(path string) string {
 	}
 }
 
-// imageContentPartsForMessage uses frozen attachment bytes for canonical
-// messages. Legacy messages without ImagesFrozen retain the compatibility
-// path-based expansion behavior.
-func (a *Agent) imageContentPartsForMessage(workspaceDir string, message messages.Message, budget int64, authorize func(string) (string, error)) (parts []llm.ContentPart, used int64, hasImage bool, firstErr error) {
+// imageContentPartsForMessage renders frozen attachment bytes into multi-modal content parts.
+func (a *Agent) imageContentPartsForMessage(message messages.Message, budget int64) (parts []llm.ContentPart, used int64, hasImage bool, firstErr error) {
 	if !message.ImagesFrozen {
-		return imageContentPartsAtBudget(workspaceDir, message.Content, budget, authorize)
+		return nil, 0, false, nil
 	}
 	matches := markdownImageRe.FindAllStringSubmatchIndex(message.Content, -1)
 	if len(matches) == 0 {

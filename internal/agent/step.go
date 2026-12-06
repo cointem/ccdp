@@ -296,7 +296,7 @@ func (a *Agent) buildRequestForStepChecked(step stepRuntime) (llm.CompletionRequ
 		if message.Role != messages.RoleUser || !message.ImagesFrozen {
 			continue
 		}
-		_, used, _, err := a.imageContentPartsForMessage(step.cfg.Workspace, message, maxAttachmentBytes-imageBytes, step.policy.ResolveRead)
+		_, used, _, err := a.imageContentPartsForMessage(message, maxAttachmentBytes-imageBytes)
 		if err != nil {
 			return llm.CompletionRequest{}, &stepInputError{err: fmt.Errorf("frozen input image: %w", err)}
 		}

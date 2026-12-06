@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -131,26 +130,4 @@ func SnapshotSettings(settings session.Settings) *session.Settings {
 	}
 	copy := settings.Clone()
 	return &copy
-}
-
-// The old session-created transaction recorded only workspace, model and
-// memory settings. Its two zero network flags did not describe a policy.
-func (s *Snapshot) HasLegacyCreationSettings() bool {
-	settings := s.Settings
-	if settings == nil || settings.PermissionPolicy != "" || len(s.Records) < 2 {
-		return false
-	}
-	legacy := session.Settings{
-		Workspace: settings.Workspace, Model: settings.Model, ProjectMemoryEnabled: settings.ProjectMemoryEnabled,
-		MemoryReadOnly: settings.MemoryReadOnly, MemoryHistory: settings.MemoryHistory,
-	}
-	if !reflect.DeepEqual(*settings, legacy) {
-		return false
-	}
-	for _, r := range slices.Backward(s.Records) {
-		if _, ok := r.Event.(*session.SettingsChanged); ok {
-			return r.Seq == 2 && r.TransactionID == "session-created-"+s.ID
-		}
-	}
-	return false
 }

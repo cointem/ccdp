@@ -86,9 +86,6 @@ func appendResumeStateFacts(events []session.Event, snapshot archive.Snapshot) [
 func appendResumeHistoryEvents(events *[]session.Event, snapshot archive.Snapshot) error {
 	for i, original := range snapshot.History {
 		message := original
-		if message.ID == "" {
-			message.ID = snapshotMessageID(snapshot.ID, i)
-		}
 		converted, err := messageToSession(message)
 		if err != nil {
 			return fmt.Errorf("memory resume history[%d]: %w", i, err)

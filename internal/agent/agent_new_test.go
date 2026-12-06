@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ccdp/internal/config"
+	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 )
 
@@ -45,7 +46,16 @@ func TestImageContentParts(t *testing.T) {
 	}
 
 	text := "Look at ![diagram](pic.png) and explain."
-	parts, _, hasImage, err := imageContentPartsAtBudget(ag.services.cfg.Workspace, text, maxAttachmentBytes, ag.currentSandbox().ResolveRead)
+	attachments, err := ag.freezeImageAttachments(text)
+	if err != nil || len(attachments) != 1 {
+		t.Fatalf("freeze image: attachments=%d err=%v", len(attachments), err)
+	}
+	parts, _, hasImage, err := ag.imageContentPartsForMessage(messages.Message{
+		Role:             messages.RoleUser,
+		Content:          text,
+		ImagesFrozen:     true,
+		ImageAttachments: attachments,
+	}, maxAttachmentBytes)
 	if err != nil || !hasImage {
 		t.Fatalf("expand image: hasImage=%v err=%v", hasImage, err)
 	}
@@ -65,13 +75,13 @@ func TestImageContentParts(t *testing.T) {
 		t.Errorf("bad trailing text part: %+v", parts[2])
 	}
 
-	// Missing file remains plain text and cannot attach an image.
-	if _, _, found, err := imageContentPartsAtBudget(ag.services.cfg.Workspace, "![x](missing.png) text", maxAttachmentBytes, ag.currentSandbox().ResolveRead); found || err == nil {
-		t.Errorf("expected missing image error, got found=%v err=%v", found, err)
+	// Missing file fails during freeze.
+	if _, err := ag.freezeImageAttachments("![x](missing.png) text"); err == nil {
+		t.Errorf("expected missing image error")
 	}
-	// No markers → nil.
-	if parts, _, found, err := imageContentPartsAtBudget(ag.services.cfg.Workspace, "plain text", maxAttachmentBytes, ag.currentSandbox().ResolveRead); parts != nil || found || err != nil {
-		t.Errorf("expected no expansion for plain text, got parts=%+v found=%v err=%v", parts, found, err)
+	// Plain text has no image attachments.
+	if attachments, err := ag.freezeImageAttachments("plain text"); len(attachments) != 0 || err != nil {
+		t.Errorf("expected no attachments for plain text, got attachments=%+v err=%v", attachments, err)
 	}
 }
 

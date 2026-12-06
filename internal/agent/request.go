@@ -63,8 +63,7 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 		case messages.RoleSystem:
 			msgs = append(msgs, llm.ChatMessage{Role: "system", Content: m.Content, ToolUpdate: messages.CloneToolUpdate(m.ToolUpdate)})
 		case messages.RoleUser:
-			// Multi-modal: canonical inputs use their frozen attachment blobs;
-			// legacy messages retain path-based compatibility expansion.
+			// Multi-modal: canonical inputs use their frozen attachment blobs.
 			budget := maxAttachmentBytes - imageBytes - desktopBytes
 			if desktop {
 				budget = desktopBytes
@@ -72,7 +71,7 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 					desktopBytes -= image.BlobSize
 				}
 			}
-			parts, used, hasImage, _ := a.imageContentPartsForMessage(cfg.Workspace, m, budget, policy.ResolveRead)
+			parts, used, hasImage, _ := a.imageContentPartsForMessage(m, budget)
 			if hasImage && len(parts) > 0 {
 				imageBytes += used
 				msgs = append(msgs, llm.ChatMessage{Role: "user", Content: parts})

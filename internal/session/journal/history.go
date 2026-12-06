@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"ccdp/internal/messages"
@@ -98,7 +97,7 @@ func (p *Writer) PersistHistoryMessages(history []messages.Message, turnID strin
 		if err != nil {
 			return err
 		}
-		events = append(events, session.AssistantCommitted{TurnID: turnIDOrLegacy(turnID), StepID: stepID, Message: converted, ToolCalls: session.MessageToolCalls(converted)})
+		events = append(events, session.AssistantCommitted{TurnID: turnID, StepID: stepID, Message: converted, ToolCalls: session.MessageToolCalls(converted)})
 	}
 	if len(events) == 0 {
 		return nil
@@ -136,7 +135,7 @@ func (p *Writer) PersistHistoryCommand(history []messages.Message, admission ses
 }
 
 func (p *Writer) historyReplacementLocked(history []messages.Message, id, turnID string, stepIDs ...string) (session.ConversationReset, error) {
-	event := session.ConversationReset{ResetID: id, Reason: "agent history projection replaced", TurnID: turnIDOrLegacy(turnID)}
+	event := session.ConversationReset{ResetID: id, Reason: "agent history projection replaced", TurnID: turnID}
 	if len(stepIDs) > 0 {
 		event.StepID = stepIDs[0]
 	}
@@ -200,7 +199,7 @@ func (p *Writer) InitializeHistory(ctx context.Context, history []messages.Messa
 		if err != nil {
 			return err
 		}
-		event := session.AssistantCommitted{TurnID: turnIDOrLegacy(turnID), Message: converted, ToolCalls: session.MessageToolCalls(converted)}
+		event := session.AssistantCommitted{TurnID: turnID, Message: converted, ToolCalls: session.MessageToolCalls(converted)}
 		data, err := json.Marshal(event)
 		if err != nil {
 			return err
@@ -298,9 +297,3 @@ func messageToSession(m messages.Message) (session.Message, error) {
 	return session.EncodeMessage(m)
 }
 func inputMessageID(id string) string { return protocol.InputMessageID(protocol.InputID(id)) }
-func turnIDOrLegacy(id string) string {
-	if strings.TrimSpace(id) == "" {
-		return "turn-legacy"
-	}
-	return id
-}

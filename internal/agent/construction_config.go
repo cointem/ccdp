@@ -172,12 +172,7 @@ func buildEffectiveConfig(base config.Config, initial *archive.Snapshot, isolate
 	}
 	base.TrustStore = trustStore
 	if initial != nil && initial.Settings != nil {
-		saved := *initial.Settings
-		if initial.HasLegacyCreationSettings() {
-			saved.NetworkAccess = base.NetworkAccess
-			saved.LocalDevelopmentNetwork = base.LocalDevelopmentNetwork
-		}
-		applySessionSettingsToConfig(&base, saved)
+		applySessionSettingsToConfig(&base, *initial.Settings)
 	}
 	if !isolated && !opts.EffectiveConfigFrozen {
 		if err := base.ApplyProjectPermission(); err != nil {
