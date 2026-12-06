@@ -97,38 +97,142 @@ func callWorker(ctx context.Context, req Request, lease *os.File) (Response, err
 		return resp, nil
 	}
 	err = errors.Join(readErr, waitErr, decodeErr)
-	if req.Operation == "act" {
+	if req.Operation == "act" || req.Operation == "focus" {
 		return resp, &execution.OutcomeUnknownError{Cause: err}
 	}
 	return resp, fmt.Errorf("Computer worker failed: %w", err)
+}
+
+func displayForRect(status Status, r Rect) uint32 {
+	if r.Width <= 0 || r.Height <= 0 {
+		return status.Display.ID
+	}
+	cx := r.X + r.Width/2
+	cy := r.Y + r.Height/2
+	for _, d := range status.Displays {
+		if cx >= d.X && cx < d.X+d.Width && cy >= d.Y && cy < d.Y+d.Height {
+			return d.ID
+		}
+	}
+	return status.Display.ID
 }
 
 func runWorker(ctx context.Context, req Request, native func(map[string]any) Response) Response {
 	if req.Operation == "status" || req.Operation == "authorize" {
 		return native(map[string]any{"operation": req.Operation})
 	}
-	if req.Operation != "screenshot" && req.Operation != "act" {
+	if !isValidOperation(req.Operation) {
 		return Response{Error: "unsupported Computer operation"}
 	}
-	resp := native(map[string]any{"operation": "status"})
-	if resp.Error != "" {
-		return resp
+	statusResp := native(map[string]any{"operation": "status"})
+	if statusResp.Error != "" {
+		return statusResp
 	}
-	if resp.Status == nil {
+	if statusResp.Status == nil {
 		return Response{Error: "missing desktop status"}
 	}
-	if err := resp.Status.Check(); err != nil {
-		resp.Error = err.Error()
-		return resp
+	if err := statusResp.Status.Check(); err != nil {
+		statusResp.Error = err.Error()
+		return statusResp
 	}
-	completed := 0
-	if req.Operation == "act" {
-		if req.Frame == nil || req.Frame.Display != resp.Status.Display {
+	st := *statusResp.Status
+
+	switch req.Operation {
+	case "windows":
+		limit := req.MaxResults
+		if limit <= 0 {
+			limit = defaultWindowLimit
+		}
+		return native(map[string]any{"operation": "windows", "max_results": limit})
+
+	case "elements":
+		limit := req.MaxResults
+		if limit <= 0 {
+			limit = defaultElementLimit
+		}
+		return native(map[string]any{"operation": "elements", "pid": req.PID, "max_results": limit})
+
+	case "focus":
+		focusResp := native(map[string]any{
+			"operation": "focus",
+			"app":       req.App,
+			"bundle_id": req.BundleID,
+			"pid":       req.PID,
+		})
+		if focusResp.Error != "" {
+			return focusResp
+		}
+		select {
+		case <-time.After(150 * time.Millisecond):
+		case <-ctx.Done():
+			return Response{Focused: focusResp.Focused, Error: "cancelled after focus; take a fresh screenshot"}
+		}
+		targetDisplayID := st.Display.ID
+		if focusResp.Focused != nil {
+			targetDisplayID = displayForRect(st, focusResp.Focused.Bounds)
+		}
+		shot := native(map[string]any{"operation": "screenshot", "display_id": targetDisplayID})
+		shot.Focused = focusResp.Focused
+		if shot.Error != "" {
+			shot.Error = "Application focused; screenshot failed: " + shot.Error
+		}
+		return shot
+
+	case "screenshot":
+		if len(req.Region) > 0 {
+			if req.Frame == nil {
+				return Response{Error: "region screenshot requires a fresh frame"}
+			}
+			curDisplay, ok := st.FindDisplay(req.Frame.Display.ID)
+			if !ok || !curDisplay.SameBounds(req.Frame.Display) {
+				return Response{Error: "display changed; take a fresh full screenshot before cropping"}
+			}
+			if err := validateRegion(req.Region, *req.Frame); err != nil {
+				return Response{Error: err.Error()}
+			}
+			topLeft := req.Frame.PixelToGlobal([]float64{req.Region[0], req.Region[1]})
+			bottomRight := req.Frame.PixelToGlobal([]float64{req.Region[0] + req.Region[2], req.Region[1] + req.Region[3]})
+			globalRegion := Rect{
+				X:      topLeft[0],
+				Y:      topLeft[1],
+				Width:  bottomRight[0] - topLeft[0],
+				Height: bottomRight[1] - topLeft[1],
+			}
+			sourceRect := map[string]any{
+				"x":      globalRegion.X - curDisplay.X,
+				"y":      globalRegion.Y - curDisplay.Y,
+				"width":  globalRegion.Width,
+				"height": globalRegion.Height,
+			}
+			shot := native(map[string]any{
+				"operation":   "screenshot",
+				"display_id":  curDisplay.ID,
+				"source_rect": sourceRect,
+			})
+			if shot.Frame != nil && shot.Frame.Region == nil {
+				r := globalRegion
+				shot.Frame.Region = &r
+			}
+			return shot
+		}
+		targetDisplay, ok := st.FindDisplay(req.DisplayID)
+		if !ok {
+			return Response{Error: fmt.Sprintf("display %d not found; check status for active displays", req.DisplayID)}
+		}
+		return native(map[string]any{"operation": "screenshot", "display_id": targetDisplay.ID})
+
+	case "act":
+		if req.Frame == nil {
+			return Response{Error: "display changed; take a fresh screenshot before acting"}
+		}
+		curDisplay, ok := st.FindDisplay(req.Frame.Display.ID)
+		if !ok || !curDisplay.SameBounds(req.Frame.Display) {
 			return Response{Error: "display changed; take a fresh screenshot before acting"}
 		}
 		if err := validateActions(req.Actions, *req.Frame); err != nil {
 			return Response{Error: err.Error()}
 		}
+		completed := 0
 		for _, action := range req.Actions {
 			if err := ctx.Err(); err != nil {
 				return Response{Completed: completed, Error: "cancelled; inspect a fresh screenshot before continuing; do not repeat completed actions"}
@@ -141,16 +245,22 @@ func runWorker(ctx context.Context, req Request, native func(map[string]any) Res
 				}
 			} else {
 				// Convert screenshot pixels to global display points (including
-				// Retina scaling and nonzero display origins) only in the worker.
-				point := func(p []float64) []float64 {
-					if len(p) == 0 {
-						return nil
-					}
-					return []float64{req.Frame.Display.X + p[0]*req.Frame.Display.Width/float64(req.Frame.Width), req.Frame.Display.Y + p[1]*req.Frame.Display.Height/float64(req.Frame.Height)}
+				// Retina scaling, cropped regions, and nonzero display origins).
+				action.Position = req.Frame.PixelToGlobal(action.Position)
+				action.To = req.Frame.PixelToGlobal(action.To)
+				var key uint16
+				var keyFlags uint64
+				if action.Type == "key" {
+					key, keyFlags, _ = parseKey(action.Key)
 				}
-				action.Position, action.To = point(action.Position), point(action.To)
-				key, flags, _ := parseKey(action.Key)
-				r := native(map[string]any{"operation": "action", "action": action, "key_code": key, "key_flags": flags})
+				modFlags, _ := parseModifiers(action.Modifiers)
+				r := native(map[string]any{
+					"operation":      "action",
+					"action":         action,
+					"key_code":       key,
+					"key_flags":      keyFlags,
+					"modifier_flags": modFlags,
+				})
 				if r.Error != "" {
 					r.Completed = completed
 					return r
@@ -163,16 +273,17 @@ func runWorker(ctx context.Context, req Request, native func(map[string]any) Res
 		case <-time.After(150 * time.Millisecond):
 		case <-ctx.Done():
 		}
+		if ctx.Err() != nil {
+			return Response{Completed: completed, Error: "cancelled after actions; take a fresh screenshot, do not repeat completed actions"}
+		}
+		shot := native(map[string]any{"operation": "screenshot", "display_id": curDisplay.ID})
+		shot.Completed = completed
+		if completed > 0 && shot.Error != "" {
+			shot.Error = "Actions completed; screenshot failed: " + shot.Error + ". Take a fresh screenshot; do not repeat actions."
+		}
+		return shot
 	}
-	if ctx.Err() != nil {
-		return Response{Completed: completed, Error: "cancelled after actions; take a fresh screenshot, do not repeat completed actions"}
-	}
-	resp = native(map[string]any{"operation": "screenshot"})
-	resp.Completed = completed
-	if completed > 0 && resp.Error != "" {
-		resp.Error = "Actions completed; screenshot failed: " + resp.Error + ". Take a fresh screenshot; do not repeat actions."
-	}
-	return resp
+	return Response{Error: "unsupported Computer operation"}
 }
 
 // The lease spans observations and actions so two sessions cannot race the

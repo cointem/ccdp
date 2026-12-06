@@ -51,7 +51,7 @@ func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
 	access := fmt.Sprintf("Permission mode: %s. Outbound network=%t; local development TCP/UDP=%t. Unix sockets are allowed under writable project, scratch and cache roots. Use TMPDIR/XDG_RUNTIME_DIR for private temporary files and IPC. Build and package caches persist for this project and access scope. Global installs, host credentials and outside Unix sockets require explicit access.",
 		step.cfg.PermissionMode, step.policy.NetworkAllowed(), step.policy.LocalDevelopmentNetwork)
 	if step.cfg.ComputerUseEnabled {
-		access += "\nComputer is enabled for this root session: macOS main display only. Use screenshot then act with its frame.id; existing file/API tools are preferred when applicable. Desktop access is separate from project execution."
+		access += "\nComputer is enabled for this root session on macOS (active displays, window listing/focus, Accessibility element inspection, zoomed region screenshots, and bounded input). Start with screenshot/windows/focus, then act with frame.id; existing file/API tools are preferred when applicable. Desktop access is separate from project execution."
 	}
 	if blocked {
 		access += "\nProject execution is unavailable pending environment cleanup. Conversation, saved outputs, diagnostics and process cleanup remain available. Do not retry project operations or request broader access."

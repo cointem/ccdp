@@ -20,24 +20,73 @@ var keyCodes = map[string]uint16{
 	"left": 123, "right": 124, "down": 125, "up": 126,
 }
 
+var keyAliases = map[string]string{
+	"return":      "enter",
+	"esc":         "escape",
+	"bs":          "backspace",
+	"bksp":        "backspace",
+	"del":         "delete",
+	"pgup":        "pageup",
+	"page_up":     "pageup",
+	"pgdn":        "pagedown",
+	"page_down":   "pagedown",
+	"arrowup":     "up",
+	"arrow_up":    "up",
+	"arrowdown":   "down",
+	"arrow_down":  "down",
+	"arrowleft":   "left",
+	"arrow_left":  "left",
+	"arrowright":  "right",
+	"arrow_right": "right",
+	"spc":         "space",
+}
+
+func modifierFlag(name string) (uint64, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "cmd", "command", "meta", "super":
+		return 1 << 20, true
+	case "shift":
+		return 1 << 17, true
+	case "alt", "opt", "option":
+		return 1 << 19, true
+	case "ctrl", "control":
+		return 1 << 18, true
+	default:
+		return 0, false
+	}
+}
+
+func parseModifiers(mods []string) (uint64, error) {
+	var flags uint64
+	for _, m := range mods {
+		flag, ok := modifierFlag(m)
+		if !ok {
+			return 0, fmt.Errorf("unknown key modifier %q", m)
+		}
+		flags |= flag
+	}
+	return flags, nil
+}
+
 func parseKey(key string) (uint16, uint64, error) {
-	parts := strings.Split(strings.ToLower(key), "+")
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return 0, 0, fmt.Errorf("unsupported key %q", key)
+	}
+	parts := strings.Split(strings.ToLower(trimmed), "+")
 	var flags uint64
 	for _, part := range parts[:len(parts)-1] {
-		switch part {
-		case "cmd":
-			flags |= 1 << 20
-		case "shift":
-			flags |= 1 << 17
-		case "alt":
-			flags |= 1 << 19
-		case "ctrl":
-			flags |= 1 << 18
-		default:
-			return 0, 0, fmt.Errorf("unknown key modifier %q", part)
+		flag, ok := modifierFlag(part)
+		if !ok {
+			return 0, 0, fmt.Errorf("unknown key modifier %q", strings.TrimSpace(part))
 		}
+		flags |= flag
 	}
-	code, ok := keyCodes[parts[len(parts)-1]]
+	mainKey := strings.TrimSpace(parts[len(parts)-1])
+	if alias, ok := keyAliases[mainKey]; ok {
+		mainKey = alias
+	}
+	code, ok := keyCodes[mainKey]
 	if !ok {
 		return 0, 0, fmt.Errorf("unsupported key %q", key)
 	}
