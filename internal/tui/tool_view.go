@@ -335,11 +335,6 @@ func toolArgumentSummary(name string, args map[string]any, raw string) string {
 		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "computer":
-		if actions, ok := args["actions"].([]any); ok && value("operation") == "act" {
-			return fmt.Sprintf("act · %d actions", len(actions))
-		}
-		return value("operation")
 	case "runcode":
 		if description := value("description"); description != "" {
 			return description

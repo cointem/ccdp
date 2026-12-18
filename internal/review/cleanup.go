@@ -1,4 +1,4 @@
-package agent
+package review
 
 import (
 	"fmt"
@@ -8,8 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The lock owns only this disposable directory, never the source workspace.
-func ownReviewDirectory(dir string) (*os.File, error) {
+// OwnDirectory places an exclusive non-blocking flock marker inside a
+// disposable review directory so live directories are never reclaimed.
+func OwnDirectory(dir string) (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(dir, ".owner"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -25,7 +26,8 @@ func ownReviewDirectory(dir string) (*os.File, error) {
 	return f, nil
 }
 
-func cleanAbandonedReviews() {
+// CleanAbandoned removes disposable review directories whose owner lock has been released.
+func CleanAbandoned() {
 	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "ccdp-review-*"))
 	for _, dir := range dirs {
 		info, err := os.Lstat(dir)

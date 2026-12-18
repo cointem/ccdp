@@ -1,12 +1,10 @@
-package agent
+package delivery
 
 import (
 	"bytes"
 	"context"
-
 	"errors"
 	"fmt"
-
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,13 +15,13 @@ import (
 	"ccdp/internal/sandbox"
 )
 
-func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, error) {
-	plan, state, root, policy, store := j.plan, &j.state, j.root, j.policy, j.store
+func (j *Job) prepareAndCommitCandidate(ctx context.Context) (string, error) {
+	plan, state, root, policy, store := j.Plan, &j.State, j.Root, j.Policy, j.Store
 	var e error
 	if time.Since(plan.CreatedAt) > 30*time.Minute {
 		return "", errors.New("delivery plan expired")
 	}
-	head, e := j.head(ctx)
+	head, e := j.Head(ctx)
 	if e != nil || head != plan.Head {
 		return "", changes.ErrStale
 	}
@@ -46,11 +44,11 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 			return "", e
 		}
 		state.Candidate = dir
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			_ = os.RemoveAll(dir)
 			return "", e
 		}
-	} else if err := validateDeliveryCandidate(dir); err != nil {
+	} else if err := ValidateCandidate(dir); err != nil {
 		return "", fmt.Errorf("delivery candidate unavailable: %w", err)
 	}
 	candidatePolicy := policy.Snapshot()
@@ -58,7 +56,7 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 	candidatePolicy.AdditionalDirs = nil
 	candidatePolicy.AddReadOnlyDir(plan.Root)
 	run := func(argv ...string) (execution.Result, error) {
-		return j.exec(ctx, dir, candidatePolicy, argv, nil, nil)
+		return j.Exec(ctx, dir, candidatePolicy, argv, nil, nil)
 	}
 	if state.Stage == "prepared" {
 		if _, e = run("git", "-c", "init.templateDir=", "init", "-q", dir); e != nil {
@@ -84,7 +82,7 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 			return "", e
 		}
 		// Preserve repository-defined content conversion and signing semantics.
-		localConfig, err := j.git(ctx, "config", "--null", "--get-regexp", `^(filter\..*\.(clean|smudge|required|process)|core\.(autocrlf|eol|attributesfile)|user\.(name|email|signingkey)|commit\.gpgsign|gpg\.(format|program))$`)
+		localConfig, err := j.Git(ctx, "config", "--null", "--get-regexp", `^(filter\..*\.(clean|smudge|required|process)|core\.(autocrlf|eol|attributesfile)|user\.(name|email|signingkey)|commit\.gpgsign|gpg\.(format|program))$`)
 		if err == nil {
 			for _, entry := range strings.Split(string(localConfig), "\x00") {
 				key, value, ok := strings.Cut(entry, "\n")
@@ -107,7 +105,7 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 		state.Tree = strings.TrimSpace(tree.Stdout)
 		state.Candidate = dir
 		state.Stage = "checking"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 	}
@@ -117,12 +115,12 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 	if _, e = run("git", "diff", "--exit-code"); e != nil {
 		return "", errors.New("checks changed candidate files; prepare a new selection including those changes")
 	}
-	hooks, e := j.git(ctx, "rev-parse", "--git-path", "hooks")
+	hooks, e := j.Git(ctx, "rev-parse", "--git-path", "hooks")
 	if e != nil {
 		return "", e
 	}
 	hookPath := strings.TrimSpace(string(hooks))
-	if configured, err := j.git(ctx, "config", "--path", "--get", "core.hooksPath"); err == nil {
+	if configured, err := j.Git(ctx, "config", "--path", "--get", "core.hooksPath"); err == nil {
 		hookPath = strings.TrimSpace(string(configured))
 	}
 	if !filepath.IsAbs(hookPath) {
@@ -136,7 +134,7 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 		return "", errors.New("checks changed candidate index; prepare a new selection including those changes")
 	}
 	state.Stage = "committing"
-	if e = j.record(*state); e != nil {
+	if e = j.Record(*state); e != nil {
 		return "", e
 	}
 	if _, e = run("git", "-c", "core.hooksPath="+hookPath, "commit", "-m", plan.Message); e != nil {
@@ -156,20 +154,19 @@ func (j *deliveryJob) prepareAndCommitCandidate(ctx context.Context) (string, er
 	committed := *state
 	committed.Commit = strings.TrimSpace(commit.Stdout)
 	// Import the immutable candidate objects; no user branch is updated yet.
-	if _, e = j.exec(ctx, root, policy, []string{"git", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--no-write-fetch-head", dir, committed.Commit}, nil, nil); e != nil {
+	if _, e = j.Exec(ctx, root, policy, []string{"git", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--no-write-fetch-head", dir, committed.Commit}, nil, nil); e != nil {
 		return "", e
 	}
 	committed.Stage = "candidate_committed"
-	if e = j.record(committed); e != nil {
+	if e = j.Record(committed); e != nil {
 		return "", e
 	}
 	*state = committed
-
 	return "", nil
 }
 
-func (j *deliveryJob) runChecks(ctx context.Context, dir string, candidatePolicy *sandbox.Sandbox) (string, error) {
-	plan, state, store := j.plan, &j.state, j.store
+func (j *Job) runChecks(ctx context.Context, dir string, candidatePolicy *sandbox.Sandbox) (string, error) {
+	plan, state, store := j.Plan, &j.State, j.Store
 	var e error
 	if state.Stage == "checked" {
 		return "", nil
@@ -187,9 +184,9 @@ func (j *deliveryJob) runChecks(ctx context.Context, dir string, candidatePolicy
 			timeout = 300
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-		r, err := j.exec(checkCtx, dir, candidatePolicy, check.Argv, nil, nil)
+		r, err := j.Exec(checkCtx, dir, candidatePolicy, check.Argv, nil, nil)
 		cancel()
-		j.status("check %s: exit %d", check.Name, r.ExitCode)
+		j.emitStatus("check %s: exit %d", check.Name, r.ExitCode)
 		record := checkResult{Name: check.Name, ExitCode: r.ExitCode, Output: r.Output}
 		if err != nil {
 			record.Error = err.Error()
@@ -199,7 +196,7 @@ func (j *deliveryJob) runChecks(ctx context.Context, dir string, candidatePolicy
 		if e != nil {
 			return "", e
 		}
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 		if err != nil && !check.Optional {
@@ -207,6 +204,5 @@ func (j *deliveryJob) runChecks(ctx context.Context, dir string, candidatePolicy
 		}
 	}
 	state.Stage = "checked"
-	return "", j.record(*state)
-
+	return "", j.Record(*state)
 }

@@ -331,8 +331,7 @@ func (a *Agent) toolDefsSnapshotFromLease(lease *tools.Lease) []llm.ToolDef {
 		if blocked {
 			tool, _ := lease.Get(name)
 			_, process := tool.(*tools.ProcessTool)
-			_, desktop := tool.(*tools.ComputerTool)
-			if !controlTool(tool, nil) && !process && !desktop {
+			if !controlTool(tool, nil) && !process {
 				return false
 			}
 		}

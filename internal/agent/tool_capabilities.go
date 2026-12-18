@@ -25,8 +25,6 @@ func toolKind(tool tools.Tool) permissions.ToolKind {
 		return permissions.KindWrite
 	case *tools.BashTool:
 		return permissions.KindShell
-	case *tools.ComputerTool:
-		return permissions.KindComputer
 	case *tools.ProcessTool:
 		return permissions.KindProcess
 	case *tools.AgentTool:

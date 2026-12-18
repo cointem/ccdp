@@ -1,4 +1,4 @@
-package agent
+package compaction
 
 import (
 	"context"
@@ -10,20 +10,21 @@ import (
 	"ccdp/internal/session/journal"
 )
 
-const compactOutputPreviewBytes = 512
+const OutputPreviewBytes = 512
 
-// pruneToolOutputs changes only old successful tool-result text. Calls,
-// provider-native content, errors and recent complete groups remain untouched.
-func (a *Agent) pruneToolOutputs(ctx context.Context, history []messages.Message, keep int) ([]messages.Message, bool) {
+// PruneToolOutputs changes only old successful tool-result text whose backing
+// artifact blob can be verified. Calls, provider-native content, errors, and
+// recent complete groups remain untouched.
+func PruneToolOutputs(ctx context.Context, history []messages.Message, keep int, openArtifacts func() (journal.ArtifactReader, error)) ([]messages.Message, bool) {
 	candidate := messages.Clone(history)
-	cut := compactCut(history, keep, math.MaxInt)
+	cut := Cut(history, keep, math.MaxInt)
 	var blobs journal.ArtifactReader
 	verified := make(map[string]bool)
 	changed := false
 	for i := 0; i < cut; i++ {
 		message := &candidate[i]
 		if message.Role != messages.RoleTool || (message.ToolStatus != "success" && message.ToolStatus != "ok") ||
-			message.OutputRef == nil || len(message.ProviderContent) != 0 || len(message.Content) <= 2*compactOutputPreviewBytes {
+			message.OutputRef == nil || len(message.ProviderContent) != 0 || len(message.Content) <= 2*OutputPreviewBytes {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -34,8 +35,11 @@ func (a *Agent) pruneToolOutputs(ctx context.Context, history []messages.Message
 			continue
 		}
 		if blobs == nil {
+			if openArtifacts == nil {
+				return candidate, changed
+			}
 			var err error
-			blobs, err = a.historyArtifacts()
+			blobs, err = openArtifacts()
 			if err != nil {
 				return candidate, changed
 			}
@@ -47,7 +51,7 @@ func (a *Agent) pruneToolOutputs(ctx context.Context, history []messages.Message
 			}
 			verified[ref.Hash] = true
 		}
-		message.Content = messages.TruncateUTF8(message.Content, compactOutputPreviewBytes) +
+		message.Content = messages.TruncateUTF8(message.Content, OutputPreviewBytes) +
 			fmt.Sprintf("\n[Earlier successful tool output shortened. Original: %d bytes. ReadOutput output_id=%q offset=0 limit=16384]", ref.Size, ref.Hash)
 		message.TokenCount = 0
 		message.DisplayTruncated = true
@@ -56,7 +60,8 @@ func (a *Agent) pruneToolOutputs(ctx context.Context, history []messages.Message
 	return candidate, changed
 }
 
-func collectOutputReferences(history []messages.Message) []messages.OutputReference {
+// CollectOutputReferences returns deduplicated output blob references across history.
+func CollectOutputReferences(history []messages.Message) []messages.OutputReference {
 	var refs []messages.OutputReference
 	seen := make(map[string]bool)
 	add := func(ref messages.OutputReference) {

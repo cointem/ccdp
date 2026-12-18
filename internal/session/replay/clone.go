@@ -88,7 +88,6 @@ func cloneStarted(v session.ToolStarted) session.ToolStarted {
 }
 
 func cloneFinished(v session.ToolFinished) session.ToolFinished {
-	v.Image = cloneRef(v.Image)
 	v.Process = protocol.CloneProcessOutput(v.Process)
 	v.CompletionIDs = slices.Clone(v.CompletionIDs)
 	if v.Failure != nil {

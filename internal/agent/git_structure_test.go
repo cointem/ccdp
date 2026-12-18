@@ -63,15 +63,15 @@ func TestGitStructureInventoryAndReview(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer func() { _ = os.RemoveAll(copy.dir); copy.owner.Close() }()
-					_, count, err := copy.task(context.Background(), w)
+					defer func() { _ = os.RemoveAll(copy.Dir); copy.Owner.Close() }()
+					_, count, err := copy.BuildTask(context.Background(), w)
 					if err != nil {
 						t.Fatal(err)
 					}
 					if count != 2 {
-						t.Fatalf("expected deletion and addition, got %d; exclusions=%v", count, copy.excluded)
+						t.Fatalf("expected deletion and addition, got %d; exclusions=%v", count, copy.Excluded)
 					}
-					data, err := os.ReadFile(filepath.Join(copy.dir, "changes.json"))
+					data, err := os.ReadFile(filepath.Join(copy.Dir, "changes.json"))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -88,7 +88,7 @@ func TestGitStructureInventoryAndReview(t *testing.T) {
 					if status[before] != "deleted" || status[after] != "added" {
 						t.Fatalf("incorrect structural diff: %s", data)
 					}
-					patch, err := os.ReadFile(filepath.Join(copy.dir, "changes.patch"))
+					patch, err := os.ReadFile(filepath.Join(copy.Dir, "changes.patch"))
 					if err != nil || !strings.Contains(string(patch), "-before structure change") || !strings.Contains(string(patch), "+after structure change") {
 						t.Fatalf("structural patch incomplete: %s (%v)", patch, err)
 					}

@@ -171,7 +171,7 @@ func (c *toolAuthority) CheckReady() error {
 	if err := a.toolExecutionError(); err != nil {
 		return err
 	}
-	if controlTool(c.tool, c.call.Arguments) || toolKind(c.tool) == permissions.KindComputer {
+	if controlTool(c.tool, c.call.Arguments) {
 		return nil
 	}
 	if a.capabilityApprovalCurrent(c.version) {

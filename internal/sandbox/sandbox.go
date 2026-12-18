@@ -876,8 +876,15 @@ func (s *Sandbox) BackendError() error {
 	return nil
 }
 
+type profileOptions struct {
+	fixedExecutable string
+	readOnly        bool
+	forbidFork      bool
+	forbidNetwork   bool
+}
+
 func (s *Sandbox) Profile() (string, error) {
-	return s.profile("")
+	return s.buildProfile(profileOptions{})
 }
 
 // ReadOnlyCommandProfile permits only the selected executable, host reads and
@@ -887,21 +894,98 @@ func (s *Sandbox) ReadOnlyCommandProfile(executable string) (string, error) {
 	if !filepath.IsAbs(executable) {
 		return "", fmt.Errorf("sandbox: read-only executable must be absolute")
 	}
-	return s.profile(canonicalRoot(executable))
+	return s.buildProfile(profileOptions{
+		fixedExecutable: canonicalRoot(executable),
+		readOnly:        true,
+		forbidNetwork:   true,
+	})
 }
 
 // ReadOnlyCommandProfileWithin adds an OS-enforced snapshot data boundary.
 // Runtime library reads remain possible, but workspace/sibling paths and
 // symlinks escaping the snapshot cannot be read by the query executable.
 func (s *Sandbox) ReadOnlyCommandProfileWithin(executable, root string) (string, error) {
+	profile, err := s.ReadOnlyCommandProfile(executable)
+	if err != nil {
+		return "", err
+	}
+	return appendWithinRootRestriction(profile, executable, root)
+}
+
+// FileWorkerProfile permits only the fixed Go file worker binary. It preserves
+// workspace and authorized directory write rules while forbidding process-fork,
+// arbitrary process-exec, shell/PTY helpers, and all network access.
+func (s *Sandbox) FileWorkerProfile(executable string) (string, error) {
+	if !filepath.IsAbs(executable) {
+		return "", fmt.Errorf("sandbox: file worker executable must be absolute")
+	}
+	return s.buildProfile(profileOptions{
+		fixedExecutable: canonicalRoot(executable),
+		readOnly:        false,
+		forbidFork:      true,
+		forbidNetwork:   true,
+	})
+}
+
+// FileWorkerProfileWithin builds a read-only file worker profile restricted to
+// a snapshot root, forbidding fork, arbitrary exec, and network access.
+func (s *Sandbox) FileWorkerProfileWithin(executable, root string) (string, error) {
+	if !filepath.IsAbs(executable) {
+		return "", fmt.Errorf("sandbox: file worker executable must be absolute")
+	}
+	profile, err := s.buildProfile(profileOptions{
+		fixedExecutable: canonicalRoot(executable),
+		readOnly:        true,
+		forbidFork:      true,
+		forbidNetwork:   true,
+	})
+	if err != nil {
+		return "", err
+	}
+	return appendWithinRootRestriction(profile, executable, root)
+}
+
+// CodeWorkerProfile returns the deny-by-default Seatbelt profile for the
+// isolated Code Mode worker. It never inherits workspace read/write rules,
+// network access, or process-fork permission.
+func CodeWorkerProfile(executable string) (string, error) {
+	if runtime.GOOS != "darwin" {
+		return "", fmt.Errorf("Code Mode requires the Darwin Seatbelt backend")
+	}
+	path, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("worker executable must be absolute")
+	}
+	q := sbplQuote(path)
+	return `(version 1)
+(deny default)
+(import "dyld-support.sb")
+; Go needs BSD and Mach calls for threads, VM, signals and pipe I/O.
+; This permits syscall entry, not the separately checked file/network/process
+; operations: process-fork stays denied and process-exec is limited below.
+(allow syscall*)
+(allow mach-bootstrap)
+(allow process-exec (literal ` + q + `))
+(allow file-read* (literal ` + q + `))
+(allow file-map-executable (literal ` + q + `) (subpath "/usr/lib") (subpath "/System/Library"))
+(allow file-read-metadata file-test-existence (path-ancestors ` + q + `))
+(allow file-read* (subpath "/usr/lib") (subpath "/System/Library"))
+(allow file-read-metadata (literal "/") (literal "/dev") (literal "/private"))
+(allow file-read* file-write* (literal "/dev/null"))
+(allow sysctl-read)
+(allow mach-lookup (global-name "com.apple.system.logger"))
+(allow signal (target self))
+`, nil
+}
+
+func appendWithinRootRestriction(profile, executable, root string) (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", fmt.Errorf("sandbox: snapshot root must be absolute")
 	}
 	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	profile, err := s.ReadOnlyCommandProfile(executable)
 	if err != nil {
 		return "", err
 	}
@@ -922,7 +1006,7 @@ func (s *Sandbox) ReadOnlyCommandProfileWithin(executable, root string) (string,
 	return b.String(), nil
 }
 
-func (s *Sandbox) profile(readOnlyExecutable string) (string, error) {
+func (s *Sandbox) buildProfile(opts profileOptions) (string, error) {
 	if err := s.BackendError(); err != nil {
 		return "", err
 	}
@@ -940,7 +1024,7 @@ func (s *Sandbox) profile(readOnlyExecutable string) (string, error) {
 	localDevelopment := s.LocalDevelopmentNetwork
 	localServices := append([]LocalService(nil), s.LocalServices...)
 	s.mu.RUnlock()
-	if readOnlyExecutable != "" {
+	if opts.forbidNetwork {
 		allowNetwork, localServices = false, nil
 		localDevelopment = false
 	}
@@ -976,7 +1060,7 @@ func (s *Sandbox) profile(readOnlyExecutable string) (string, error) {
 	}
 	writeDenied := append(append(append([]string(nil), disallowed...), protected...), readOnly...)
 	writableRoots := append(append([]string{workspace}, additional...), scratch...)
-	if readOnlyExecutable == "" {
+	if !opts.readOnly {
 		for _, root := range append([]string{workspace}, additional...) {
 			fmt.Fprintf(&b, "(allow file-write* (require-all (subpath %s)%s))\n", sbplQuote(root), sbplDenyPredicates(writeDenied))
 		}
@@ -984,11 +1068,15 @@ func (s *Sandbox) profile(readOnlyExecutable string) (string, error) {
 	for _, root := range scratch {
 		fmt.Fprintf(&b, "(allow file-write* (require-all (subpath %s)%s))\n", sbplQuote(root), sbplDenyPredicates(writeDenied))
 	}
-	b.WriteString("(allow process-fork)\n")
+	if opts.forbidFork {
+		b.WriteString("(deny process-fork)\n")
+	} else {
+		b.WriteString("(allow process-fork)\n")
+	}
 	// Child daemons and timeout wrappers must be able to probe and signal one
 	// another, including after setsid. Keep the host/runtime outside this scope.
 	b.WriteString("(allow signal (target same-sandbox))\n")
-	if readOnlyExecutable == "" {
+	if opts.fixedExecutable == "" {
 		b.WriteString("(allow process-exec)\n")
 		b.WriteString("(allow process-info* (target same-sandbox))\n")
 		// Node's fs.watch uses the OS event service even for workspace paths.
@@ -1000,12 +1088,16 @@ func (s *Sandbox) profile(readOnlyExecutable string) (string, error) {
 		b.WriteString("(allow file-read* file-write* file-ioctl (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))\n")
 		// Local IPC follows writable filesystem authority, independently of
 		// internet access. Private runtime exclusions are applied below too.
-		for _, root := range canonicalRoots(writableRoots) {
-			writeUnixSocketRules(&b, "allow", root, nil)
+		if !opts.forbidNetwork {
+			for _, root := range canonicalRoots(writableRoots) {
+				writeUnixSocketRules(&b, "allow", root, nil)
+			}
 		}
 	} else {
-		fmt.Fprintf(&b, "(allow process-exec (literal %s))\n", sbplQuote(readOnlyExecutable))
-		fmt.Fprintf(&b, "(deny process-exec (require-not (literal %s)))\n", sbplQuote(readOnlyExecutable))
+		fmt.Fprintf(&b, "(allow process-exec (literal %s))\n", sbplQuote(opts.fixedExecutable))
+		fmt.Fprintf(&b, "(deny process-exec (require-not (literal %s)))\n", sbplQuote(opts.fixedExecutable))
+	}
+	if opts.forbidNetwork {
 		b.WriteString("(deny network*)\n")
 	}
 	if allowNetwork {

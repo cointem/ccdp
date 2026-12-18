@@ -15,6 +15,7 @@ import (
 	"ccdp/internal/fsops"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
+	"ccdp/internal/workerdispatch"
 )
 
 // Large edits are streamed by the executor in 64 KiB chunks. The file protocol
@@ -68,14 +69,16 @@ func readFileFrame(r io.Reader) (fileMessage, error) {
 	return m, err
 }
 func init() {
-	if len(os.Args) == 2 && os.Args[1] == execution.FileWorkerArgument {
-		err := serveFileWorker(os.Stdin, os.Stdout)
-		if err != nil && !errors.Is(err, io.EOF) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+	workerdispatch.Register(execution.FileWorkerArgument, runFileWorkerMain)
+}
+
+func runFileWorkerMain() int {
+	err := serveFileWorker(os.Stdin, os.Stdout)
+	if err != nil && !errors.Is(err, io.EOF) {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
+	return 0
 }
 func serveFileWorker(input io.Reader, output io.Writer) error {
 	for {

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"ccdp/internal/computer"
 	"ccdp/internal/execution"
 	"ccdp/internal/runtimepath"
 	"ccdp/internal/sandbox"
@@ -35,7 +34,6 @@ type Resources struct {
 	executorID      string
 	fileWorkersOnce sync.Once
 	fileWorkers     chan *fileWorker
-	computer        *computer.Controller
 
 	mu       sync.RWMutex
 	closed   bool
@@ -87,19 +85,6 @@ func NewResourcesWithContext(owner, sessionDir string, ownerCtx context.Context,
 
 // ExecutorID binds this owner to its root session tree's execution service.
 func (r *Resources) ExecutorID() string { return r.executorID }
-
-// Computer is injected only into an explicitly enabled root invocation.
-func (r *Resources) Computer() *computer.Controller {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return nil
-	}
-	if r.computer == nil {
-		r.computer = computer.NewController()
-	}
-	return r.computer
-}
 
 // ScratchDir returns the private, session-scoped execution scratch root. It is
 // removed after the owner stops processes and closes its resources.
@@ -226,13 +211,9 @@ func (r *Resources) Close() error {
 		r.mu.Lock()
 		r.closed = true
 		ownerCancel := r.ownerCancel
-		desktop := r.computer
 		r.mu.Unlock()
 		if ownerCancel != nil {
 			ownerCancel()
-		}
-		if desktop != nil {
-			desktop.Close()
 		}
 		var closeErr error
 		if r.Processes != nil {

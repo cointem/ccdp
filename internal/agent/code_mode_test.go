@@ -20,12 +20,11 @@ import (
 	"ccdp/internal/session"
 	"ccdp/internal/session/replay"
 	"ccdp/internal/tools"
+	"ccdp/internal/workerdispatch"
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == codemode.WorkerArgument {
-		os.Exit(codemode.WorkerMain(os.Stdin, os.Stdout))
-	}
+	workerdispatch.RunIfWorker()
 	os.Exit(m.Run())
 }
 

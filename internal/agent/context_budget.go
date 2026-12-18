@@ -2,8 +2,8 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 
+	"ccdp/internal/compaction"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/tools"
@@ -175,23 +175,11 @@ func (a *Agent) contextWindowLocked() int {
 }
 
 func messageAttachmentBytes(message messages.Message) int64 {
-	var total int64
-	for _, image := range message.ImageAttachments {
-		size := image.BlobSize
-		if len(image.Data) > 0 {
-			size = int64(len(image.Data))
-		}
-		total += size
-	}
-	return total
+	return compaction.MessageAttachmentBytes(message)
 }
 
 func historyAttachmentBytes(history []messages.Message) int64 {
-	var total int64
-	for _, message := range history {
-		total += messageAttachmentBytes(message)
-	}
-	return total
+	return compaction.HistoryAttachmentBytes(history)
 }
 
 // estimateTokens approximates the prompt size of the current history. When the
@@ -218,18 +206,5 @@ func (a *Agent) estimateTokens() int {
 
 // estimateMessageTokens estimates one history message's token footprint.
 func estimateMessageTokens(m messages.Message) int {
-	total := llm.EstimateTokens(m.Content) + llm.EstimateTokens(m.ReasoningContent)
-	if m.Role == messages.RoleTool {
-		total += llm.EstimateTokens(renderToolOutput(m)) - llm.EstimateTokens(m.Content)
-	}
-	if m.ToolUpdate != nil {
-		encoded, _ := json.Marshal(m.ToolUpdate)
-		total += llm.EstimateTokens(string(encoded))
-	}
-	for _, tc := range m.ToolCalls {
-		total += llm.EstimateTokens(tc.Name + messages.MarshalArguments(tc.Arguments))
-	}
-	total = max(total, llm.EstimateProviderContentTokens(m.ProviderContent))
-	total += len(m.ImageAttachments) * 4096 // rough provider-neutral image allowance
-	return total + 4                        // per-message overhead
+	return compaction.EstimateMessageTokens(m)
 }

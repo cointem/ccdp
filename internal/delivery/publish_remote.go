@@ -1,22 +1,21 @@
-package agent
+package delivery
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
-	plan, state, root, policy := j.plan, &j.state, j.root, j.policy
+func (j *Job) publishRemote(ctx context.Context) (string, error) {
+	plan, state, root, policy := j.Plan, &j.State, j.Root, j.Policy
 	var e error
 	if plan.Mode == "commit" {
 		state.Stage = "completed"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 		b, _ := json.MarshalIndent(*state, "", "  ")
@@ -25,7 +24,7 @@ func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
 	if !policy.NetworkAllowed() {
 		return fmt.Sprintf("local commit %s retained", state.Commit), errors.New("push/PR requires network capability")
 	}
-	remoteURL, e := j.git(ctx, "remote", "get-url", "--push", plan.Remote)
+	remoteURL, e := j.Git(ctx, "remote", "get-url", "--push", plan.Remote)
 	if e != nil {
 		return "", e
 	}
@@ -34,14 +33,14 @@ func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
 	}
 	branch := strings.TrimPrefix(plan.Ref, "refs/heads/")
 	if state.Stage == "push_requested" {
-		remote, err := j.exec(ctx, root, policy, []string{"git", "ls-remote", "--refs", plan.Remote, plan.Ref}, nil, nil)
+		remote, err := j.Exec(ctx, root, policy, []string{"git", "ls-remote", "--refs", plan.Remote, plan.Ref}, nil, nil)
 		if err != nil {
 			return "local commit retained; remote push outcome unknown", err
 		}
 		fields := strings.Fields(remote.Stdout)
 		if len(fields) == 2 && fields[0] == state.Commit && fields[1] == plan.Ref {
 			state.Stage = "pushed"
-			if e = j.record(*state); e != nil {
+			if e = j.Record(*state); e != nil {
 				return "", e
 			}
 		} else {
@@ -52,23 +51,23 @@ func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
 	}
 	if state.Stage == "committed" {
 		state.Stage = "push_requested"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
-		if _, e = j.exec(ctx, root, policy, []string{"git", "push", plan.Remote, state.Commit + ":" + plan.Ref}, nil, nil); e != nil {
+		if _, e = j.Exec(ctx, root, policy, []string{"git", "push", plan.Remote, state.Commit + ":" + plan.Ref}, nil, nil); e != nil {
 			return "local commit retained: " + state.Commit, e
 		}
 		state.Stage = "pushed"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 	}
 	if plan.Mode == "pr" && (state.Stage == "pushed" || state.Stage == "pr_requested") {
-		repository, e := githubRepository(plan.RemoteURL)
+		repository, e := GitHubRepository(plan.RemoteURL)
 		if e != nil {
 			return "commit pushed", e
 		}
-		find, e := j.exec(ctx, root, policy, []string{"gh", "pr", "list", "--repo", repository, "--head", branch, "--base", plan.Base, "--state", "open", "--json", "url,headRefName,baseRefName"}, nil, nil)
+		find, e := j.Exec(ctx, root, policy, []string{"gh", "pr", "list", "--repo", repository, "--head", branch, "--base", plan.Base, "--state", "open", "--json", "url,headRefName,baseRefName"}, nil, nil)
 		if e != nil {
 			return "commit pushed; PR lookup failed", e
 		}
@@ -103,10 +102,10 @@ func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
 				argv = append(argv, "--draft")
 			}
 			state.Stage = "pr_requested"
-			if e = j.record(*state); e != nil {
+			if e = j.Record(*state); e != nil {
 				return "", e
 			}
-			result, e := j.exec(ctx, root, sb, argv, nil, nil)
+			result, e := j.Exec(ctx, root, sb, argv, nil, nil)
 			if e != nil {
 				return "commit pushed; PR creation uncertain, resume queries existing PRs before retry", e
 			}
@@ -114,7 +113,7 @@ func (j *deliveryJob) publishRemote(ctx context.Context) (string, error) {
 		}
 	}
 	state.Stage = "completed"
-	if e = j.record(*state); e != nil {
+	if e = j.Record(*state); e != nil {
 		return "", e
 	}
 	b, _ := json.MarshalIndent(*state, "", "  ")

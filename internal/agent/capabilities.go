@@ -42,11 +42,6 @@ func (a *Agent) toolCapabilityPolicy(tc messages.ToolCall, tool tools.Tool) (*sa
 	revoking := a.capabilities.capabilityRevoking
 	workspace := a.services.cfg.Workspace
 	a.mu.Unlock()
-	// Desktop access has its own launch grant and OS checks. Project executor
-	// quarantine and filesystem/network grants do not confer or revoke it.
-	if _, desktop := tool.(*tools.ComputerTool); desktop {
-		return base, nil, version, nil
-	}
 	if revoking && !controlTool(tool, tc.Arguments) {
 		return nil, nil, version, fmt.Errorf("sandbox capability revocation is pending; inspect /sandbox before requesting further tool work")
 	}

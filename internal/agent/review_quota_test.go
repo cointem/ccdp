@@ -24,13 +24,13 @@ func TestReviewSelectionAdmittedBeforeContextQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { os.RemoveAll(r.dir); r.owner.Close() }()
-	_, count, err := r.task(context.Background(), cmd.Workflow)
-	if err != nil || count != 1 || !r.retained["chosen.txt"] || r.omittedContext == 0 || r.excludedCount != 0 {
-		t.Fatal(count, r.retained, r.excluded, err)
+	defer func() { os.RemoveAll(r.Dir); r.Owner.Close() }()
+	_, count, err := r.BuildTask(context.Background(), cmd.Workflow)
+	if err != nil || count != 1 || !r.Retained["chosen.txt"] || r.OmittedContext == 0 || r.ExcludedCount != 0 {
+		t.Fatal(count, r.Retained, r.Excluded, err)
 	}
-	if r.total != int64(len("base\nchanged\n")) {
-		t.Fatal("bytes counted before retention", r.total)
+	if r.Total != int64(len("base\nchanged\n")) {
+		t.Fatal("bytes counted before retention", r.Total)
 	}
 }
 
@@ -42,13 +42,13 @@ func TestReviewPairExclusionNeverCreatesFalseDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { os.RemoveAll(r.dir); r.owner.Close() }()
-	_, count, err := r.task(context.Background(), cmd.Workflow)
+	defer func() { os.RemoveAll(r.Dir); r.Owner.Close() }()
+	_, count, err := r.BuildTask(context.Background(), cmd.Workflow)
 	if err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 	for _, side := range []string{"before", "after"} {
-		if _, err = os.Stat(filepath.Join(r.dir, side, "chosen.txt")); !os.IsNotExist(err) {
+		if _, err = os.Stat(filepath.Join(r.Dir, side, "chosen.txt")); !os.IsNotExist(err) {
 			t.Fatal("half pair retained", err)
 		}
 	}
@@ -66,9 +66,9 @@ func TestReviewFilterExclusionDoesNotConsumeContextQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { os.RemoveAll(r.dir); r.owner.Close() }()
-	if r.retained["chosen.txt"] || !r.retained["context.txt"] || !strings.Contains(r.excluded["chosen.txt"], "filter") {
-		t.Fatal(r.retained, r.excluded)
+	defer func() { os.RemoveAll(r.Dir); r.Owner.Close() }()
+	if r.Retained["chosen.txt"] || !r.Retained["context.txt"] || !strings.Contains(r.Excluded["chosen.txt"], "filter") {
+		t.Fatal(r.Retained, r.Excluded)
 	}
 }
 

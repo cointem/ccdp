@@ -118,8 +118,6 @@ attached automatically; reason from the visible content.`
 
 // Config is the resolved runtime configuration.
 type Config struct {
-	// Launch-only desktop grant; project files and saved sessions cannot enable it.
-	ComputerUseEnabled   bool                                `json:"-"`
 	LanguageServers      map[string]workspace.LanguageServer `json:"language_servers,omitempty"`
 	Review               ReviewConfig                        `json:"review,omitempty"`
 	Delivery             DeliveryConfig                      `json:"delivery,omitempty"`

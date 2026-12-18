@@ -10,18 +10,16 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"ccdp/internal/codemode"
 	"ccdp/internal/config"
 	"ccdp/internal/desktop"
 	"ccdp/internal/executable"
+	"ccdp/internal/workerdispatch"
 )
 
 func main() {
-	// Code mode starts workers by re-executing this binary. Dispatch before
-	// initializing MyGo so a tool worker never opens another desktop window.
-	if len(os.Args) == 2 && os.Args[1] == codemode.WorkerArgument {
-		os.Exit(codemode.WorkerMain(os.Stdin, os.Stdout))
-	}
+	// Internal workers re-execute this binary. Dispatch before initializing
+	// MyGo or loading config so a worker never opens another desktop window.
+	workerdispatch.RunIfWorker()
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(os.Stderr, "ccdp-desktop currently supports macOS")
 		os.Exit(1)

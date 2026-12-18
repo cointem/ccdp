@@ -85,6 +85,5 @@ settings. The Plugins page lists installed plugin bundles and configured MCP ser
 tools published by a connected session in that project.
 
 Image input, slash-command discovery, Git diff review, goal management controls,
-desktop computer-use opt-in, notifications, keychain onboarding and signed
-distribution are future work. Tool output previews explicitly identify
+notifications, keychain onboarding and signed distribution are future work. Tool output previews explicitly identify
 truncation; full output and advanced commands remain available in the CLI.

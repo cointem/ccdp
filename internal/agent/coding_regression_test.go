@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"ccdp/internal/config"
+	"ccdp/internal/delivery"
 	"ccdp/internal/fsops"
 	"ccdp/internal/protocol"
+	"ccdp/internal/review"
 	"ccdp/internal/session"
 )
 
@@ -145,7 +147,7 @@ func TestChildCleanupRecoversMissingWorktreeDirectory(t *testing.T) {
 
 func TestDeliveryIndexLockRecoveryPreservesForeignLocks(t *testing.T) {
 	index := filepath.Join(t.TempDir(), "index")
-	lock, err := createDeliveryIndexLock(index, "plan")
+	lock, err := delivery.CreateIndexLock(index, "plan")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +158,7 @@ func TestDeliveryIndexLockRecoveryPreservesForeignLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock.Close() // simulate the process exiting without cleanup
-	if err = recoverDeliveryIndexLock(index, "plan"); err != nil {
+	if err = delivery.RecoverIndexLock(index, "plan"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(index + ".lock"); !os.IsNotExist(err) {
@@ -165,10 +167,10 @@ func TestDeliveryIndexLockRecoveryPreservesForeignLocks(t *testing.T) {
 	if err = os.WriteFile(index+".lock", []byte("other Git"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = recoverDeliveryIndexLock(index, "plan"); err != nil {
+	if err = delivery.RecoverIndexLock(index, "plan"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = createDeliveryIndexLock(index, "plan"); err == nil {
+	if _, err = delivery.CreateIndexLock(index, "plan"); err == nil {
 		t.Fatal("replaced foreign lock")
 	}
 	b, err := os.ReadFile(index + ".lock")
@@ -176,11 +178,11 @@ func TestDeliveryIndexLockRecoveryPreservesForeignLocks(t *testing.T) {
 		t.Fatal("foreign lock changed", err)
 	}
 	for _, id := range []string{"", ".", "..", "../../outside", `..\outside`, "bad\x00id"} {
-		if f, err := createDeliveryIndexLock(index, id); err == nil {
+		if f, err := delivery.CreateIndexLock(index, id); err == nil {
 			f.Close()
 			t.Fatalf("accepted invalid plan id %q", id)
 		}
-		if err := recoverDeliveryIndexLock(index, id); err == nil {
+		if err := delivery.RecoverIndexLock(index, id); err == nil {
 			t.Fatalf("accepted invalid recovery plan id %q", id)
 		}
 	}
@@ -253,7 +255,7 @@ func TestReviewSourceRejectsReplacedEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			if b, err := readReviewSource(root, "source", info, 1024); err == nil || len(b) != 0 {
+			if b, err := review.ReadSource(root, "source", info, 1024); err == nil || len(b) != 0 {
 				t.Fatal("read replaced source", string(b), err)
 			}
 		})

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -379,5 +380,62 @@ func TestExecutionWitnessAndPolicyTightening(t *testing.T) {
 	}
 	if !derived.ExternalExecutionPossible() {
 		t.Fatal("execution witness is not sticky")
+	}
+}
+
+func TestWorkerProfilesStructured(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-only Seatbelt profile test")
+	}
+	workspace := t.TempDir()
+	snapshotRoot := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "worker-bin")
+	if err := os.WriteFile(bin, []byte("bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	canonicalBin := canonicalRoot(bin)
+
+	s := New(workspace)
+	s.SetAllowNetwork(true)
+	s.LocalDevelopmentNetwork = true
+
+	fw, err := s.FileWorkerProfile(bin)
+	if err != nil {
+		t.Fatalf("FileWorkerProfile: %v", err)
+	}
+	for _, forbidden := range []string{"(allow process-fork)", "(allow process-exec)\n", "(allow pseudo-tty)", "(allow network-outbound", "(allow network-bind"} {
+		if strings.Contains(fw, forbidden) {
+			t.Fatalf("FileWorkerProfile must not emit %q:\n%s", forbidden, fw)
+		}
+	}
+	for _, required := range []string{
+		"(deny process-fork)",
+		"(deny network*)",
+		"(allow process-exec (literal " + sbplQuote(canonicalBin) + "))",
+		"(deny process-exec (require-not (literal " + sbplQuote(canonicalBin) + ")))",
+		"(allow file-write* (require-all (subpath " + sbplQuote(canonicalRoot(workspace)) + ")",
+	} {
+		if !strings.Contains(fw, required) {
+			t.Fatalf("FileWorkerProfile missing %q:\n%s", required, fw)
+		}
+	}
+
+	fwWithin, err := s.FileWorkerProfileWithin(bin, snapshotRoot)
+	if err != nil {
+		t.Fatalf("FileWorkerProfileWithin: %v", err)
+	}
+	if strings.Contains(fwWithin, "(allow process-fork)") || strings.Contains(fwWithin, "(allow file-write* (require-all (subpath "+sbplQuote(canonicalRoot(workspace))) {
+		t.Fatalf("FileWorkerProfileWithin must stay read-only and fork-free:\n%s", fwWithin)
+	}
+	if !strings.Contains(fwWithin, "(deny process-fork)") || !strings.Contains(fwWithin, "(deny file-read-data (require-all") {
+		t.Fatalf("FileWorkerProfileWithin missing fork/read-root restrictions:\n%s", fwWithin)
+	}
+
+	cw, err := CodeWorkerProfile(bin)
+	if err != nil {
+		t.Fatalf("CodeWorkerProfile: %v", err)
+	}
+	if !strings.Contains(cw, "(deny default)") || !strings.Contains(cw, "(allow process-exec (literal "+sbplQuote(canonicalBin)+"))") {
+		t.Fatalf("CodeWorkerProfile missing expected rules:\n%s", cw)
 	}
 }

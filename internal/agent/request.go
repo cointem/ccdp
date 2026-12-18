@@ -40,38 +40,14 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 	msgs := make([]llm.ChatMessage, 0, len(history)+1)
 	msgs = append(msgs, llm.ChatMessage{Role: "system", Content: sys})
 	var imageBytes int64
-	// Retain full evidence in the journal, but send only the two newest desktop
-	// observations. Reserve their bytes before expanding older user images.
-	var desktopBytes int64
-	firstDesktop, desktopCount := len(history), 0
-	for i := len(history) - 1; i >= 0 && desktopCount < 2; i-- {
-		if history[i].InternalSource == "runtime_computer" {
-			firstDesktop = i
-			desktopCount++
-			for _, image := range history[i].ImageAttachments {
-				desktopBytes += image.BlobSize
-			}
-		}
-	}
 
-	for i, m := range history {
-		desktop := m.InternalSource == "runtime_computer"
-		if desktop && i < firstDesktop {
-			continue
-		}
+	for _, m := range history {
 		switch m.Role {
 		case messages.RoleSystem:
 			msgs = append(msgs, llm.ChatMessage{Role: "system", Content: m.Content, ToolUpdate: messages.CloneToolUpdate(m.ToolUpdate)})
 		case messages.RoleUser:
 			// Multi-modal: canonical inputs use their frozen attachment blobs.
-			budget := maxAttachmentBytes - imageBytes - desktopBytes
-			if desktop {
-				budget = desktopBytes
-				for _, image := range m.ImageAttachments {
-					desktopBytes -= image.BlobSize
-				}
-			}
-			parts, used, hasImage, _ := a.imageContentPartsForMessage(m, budget)
+			parts, used, hasImage, _ := a.imageContentPartsForMessage(m, maxAttachmentBytes-imageBytes)
 			if hasImage && len(parts) > 0 {
 				imageBytes += used
 				msgs = append(msgs, llm.ChatMessage{Role: "user", Content: parts})

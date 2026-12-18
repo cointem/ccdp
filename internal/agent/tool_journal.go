@@ -239,13 +239,6 @@ func (j *toolJournalExecution) finish(a *Agent, tc messages.ToolCall, output str
 		Result:    session.ToolResult{CallID: tc.ID, Status: status, Text: resultText},
 	}
 	event.Process = protocol.CloneProcessOutput(j.result.Process)
-	if image := j.result.Image; image != nil {
-		imageRef, e := p.PutBlob(context.Background(), image.Data, image.MediaType)
-		if e != nil {
-			return fail(fmt.Errorf("persist tool image: %w", e))
-		}
-		event.Image = imageRef
-	}
 	event.CompletionIDs = append([]string(nil), j.result.CompletionIDs...)
 	event.DataError = j.result.DataError
 	event.DisplayTruncated = j.displayTruncated || resultText != output

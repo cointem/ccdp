@@ -1,20 +1,20 @@
-package agent
+package review
 
 import (
 	"context"
 	"strings"
 )
 
-type reviewTextRule struct {
+type textRule struct {
 	exclude   string
 	normalize bool
 }
 
 // Query only the next admission batch. Filters are never executed, and rejected
 // paths cannot consume space that should remain available to readable context.
-func (j *reviewJob) textRules(ctx context.Context, paths []string, autocrlf bool) (map[string]reviewTextRule, error) {
+func (j *Job) textRules(ctx context.Context, paths []string, autocrlf bool) (map[string]textRule, error) {
 	args := append([]string{"check-attr", "-z", "text", "eol", "filter", "working-tree-encoding", "--"}, paths...)
-	raw, err := j.git(ctx, args...)
+	raw, err := j.Git(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -26,11 +26,11 @@ func (j *reviewJob) textRules(ctx context.Context, paths []string, autocrlf bool
 		}
 		attrs[fields[i]][fields[i+1]] = fields[i+2]
 	}
-	rules := map[string]reviewTextRule{}
+	rules := map[string]textRule{}
 	specified := func(s string) bool { return s != "" && s != "unspecified" && s != "unset" }
 	for _, p := range paths {
 		at := attrs[p]
-		rule := reviewTextRule{}
+		rule := textRule{}
 		switch {
 		case specified(at["filter"]):
 			rule.exclude = "custom Git filter requires transformation; not executed"

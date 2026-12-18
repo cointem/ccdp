@@ -8,14 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"ccdp/internal/changes"
-	"ccdp/internal/config"
+	"ccdp/internal/delivery"
 	"ccdp/internal/execution"
 	"ccdp/internal/fsops"
 	"ccdp/internal/permissions"
@@ -24,27 +23,7 @@ import (
 	"ccdp/internal/session"
 )
 
-type deliveryPlan struct {
-	Root          string                 `json:"root"`
-	Head          string                 `json:"head"`
-	Ref           string                 `json:"ref"`
-	IndexExists   bool                   `json:"index_exists"`
-	IndexPath     string                 `json:"index_path"`
-	OriginalIndex string                 `json:"original_index"`
-	Snapshot      string                 `json:"snapshot"`
-	Selected      string                 `json:"selected"`
-	Paths         []string               `json:"paths"`
-	Message       string                 `json:"message"`
-	Remote        string                 `json:"remote"`
-	RemoteURL     string                 `json:"remote_url"`
-	Base          string                 `json:"base"`
-	Mode          string                 `json:"mode"`
-	Title         string                 `json:"title"`
-	Body          string                 `json:"body"`
-	Draft         bool                   `json:"draft"`
-	Checks        []config.DeliveryCheck `json:"checks"`
-	CreatedAt     time.Time              `json:"created_at"`
-}
+type deliveryPlan = delivery.Plan
 
 func hashBytes(b []byte) string { v := sha256.Sum256(b); return hex.EncodeToString(v[:]) }
 
@@ -320,37 +299,19 @@ func (a *Agent) applyDelivery(ctx context.Context, cmd protocol.Command) (string
 	if err != nil {
 		return "", err
 	}
-	job := deliveryJob{id: id, plan: plan, state: state, root: root, policy: policy, store: store,
-		exec: func(ctx context.Context, dir string, sb *sandbox.Sandbox, argv []string, input io.Reader, env []string) (execution.Result, error) {
+	job := delivery.Job{ID: id, Plan: plan, State: state, Root: root, Policy: policy, Store: store,
+		Exec: func(ctx context.Context, dir string, sb *sandbox.Sandbox, argv []string, input io.Reader, env []string) (execution.Result, error) {
 			return a.deliveryExec(ctx, cmd.ID, dir, sb, argv, input, env)
 		},
-		git:        func(ctx context.Context, args ...string) ([]byte, error) { return a.codingGit(ctx, cmd.ID, args...) },
-		head:       func(ctx context.Context) (string, error) { return a.deliveryHead(ctx, cmd.ID) },
-		stagedTree: func(ctx context.Context) ([]byte, error) { return a.stagedTree(ctx, cmd.ID) },
-		snapshot: func(ctx context.Context, ref string) (changes.Snapshot, error) {
+		Git:        func(ctx context.Context, args ...string) ([]byte, error) { return a.codingGit(ctx, cmd.ID, args...) },
+		Head:       func(ctx context.Context) (string, error) { return a.deliveryHead(ctx, cmd.ID) },
+		StagedTree: func(ctx context.Context) ([]byte, error) { return a.stagedTree(ctx, cmd.ID) },
+		Snapshot: func(ctx context.Context, ref string) (changes.Snapshot, error) {
 			return a.gitSnapshot(ctx, cmd.ID, ref)
 		},
-		record: a.recordDelivery, status: a.emitStatus,
+		Record: a.recordDelivery, Status: a.emitStatus,
 	}
-	return job.run(ctx)
-}
-
-func bytesReader(b []byte) io.Reader { return strings.NewReader(string(b)) }
-
-func githubRepository(remote string) (string, error) {
-	if strings.HasPrefix(remote, "git@") {
-		v := strings.TrimPrefix(remote, "git@")
-		host, path, ok := strings.Cut(v, ":")
-		if !ok {
-			return "", errors.New("invalid Git remote")
-		}
-		return host + "/" + strings.TrimSuffix(path, ".git"), nil
-	}
-	u, e := url.Parse(remote)
-	if e != nil || u.Host == "" {
-		return "", errors.New("PR creation requires an explicit GitHub remote URL")
-	}
-	return u.Host + "/" + strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"), nil
+	return job.Run(ctx)
 }
 
 func publicDeliveryPlan(plan deliveryPlan) deliveryPlan {

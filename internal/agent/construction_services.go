@@ -131,9 +131,6 @@ func (a *Agent) startSessionServices(rootCancel context.CancelFunc, isolated boo
 // deferred (MCP + config custom) tools for on-demand discovery, and loads user
 // and project skills.
 func (a *Agent) finalizeToolsAndSkills(isolated bool) {
-	if a.services.cfg.ComputerUseEnabled && a.children.childState == nil {
-		a.services.registry.RegisterIn("builtin", &tools.ComputerTool{})
-	}
 	a.services.registry.RegisterIn("builtin", tools.NewReadOutputTool())
 	a.services.registry.RegisterIn("builtin", &readProjectMemoryTool{})
 	a.services.registry.RegisterIn("builtin", &updateProjectMemoryTool{})

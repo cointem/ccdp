@@ -23,14 +23,6 @@ func (a *Agent) hardAdmitTool(tc messages.ToolCall, journal toolJournalContext) 
 		a.emit(toolEvent(tc, "error", "unknown tool "+tc.Name))
 		return nil, fmt.Sprintf("Error: unknown tool %q", tc.Name), false, true
 	}
-	if _, desktop := tool.(*tools.ComputerTool); desktop {
-		a.mu.Lock()
-		enabled := a.services.cfg.ComputerUseEnabled && a.children.childState == nil
-		a.mu.Unlock()
-		if !enabled {
-			return nil, "permission denied: Computer requires an explicitly enabled root session", false, true
-		}
-	}
 	if purpose, _, _, child := ChildRuntime(a); child && (purpose == childPurposeGuardian || a.children.childState.readOnlyWorkspace) && (!readOnlyImplementation(tool) || (purpose == childPurposeGuardian && toolKind(tool) != permissions.KindRead)) && !(isTaskChild(purpose) && childMessageTool(tool)) {
 		reason := fmt.Sprintf("guardian hard deny: tool %q is not the built-in read-only implementation", tc.Name)
 		a.emit(toolEvent(tc, "denied", reason))

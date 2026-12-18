@@ -1,11 +1,9 @@
-package agent
+package delivery
 
 import (
 	"bytes"
 	"context"
-
 	"fmt"
-
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,15 +14,15 @@ import (
 	"ccdp/internal/execution"
 )
 
-func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
-	plan, state, root, policy, store, id := j.plan, &j.state, j.root, j.policy, j.store, j.id
+func (j *Job) publishLocal(ctx context.Context) (string, error) {
+	plan, state, root, policy, store, id := j.Plan, &j.State, j.Root, j.Policy, j.Store, j.ID
 	var e error
-	lock, err := changes.LockWorkspace(j.root)
+	lock, err := changes.LockWorkspace(j.Root)
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
-	if err = recoverDeliveryIndexLock(plan.IndexPath, id); err != nil {
+	if err = RecoverIndexLock(plan.IndexPath, id); err != nil {
 		return "", err
 	}
 	var indexSnapshot changes.Snapshot
@@ -37,11 +35,11 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	head, e := j.head(ctx)
+	head, e := j.Head(ctx)
 	if e != nil {
 		return "", e
 	}
-	currentRef, err := j.git(ctx, "symbolic-ref", "-q", "HEAD")
+	currentRef, err := j.Git(ctx, "symbolic-ref", "-q", "HEAD")
 	if err != nil || strings.TrimSpace(string(currentRef)) != plan.Ref {
 		return "", changes.ErrStale
 	}
@@ -55,7 +53,7 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 		}
 		if head == state.Commit && bytes.Equal(indexNow, expected) {
 			state.Stage = "committed"
-			if e = j.record(*state); e != nil {
+			if e = j.Record(*state); e != nil {
 				return "", e
 			}
 		}
@@ -80,19 +78,19 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 		env := append(execution.SanitizedEnvironmentFor(execution.EnvironmentGit, os.Environ()), "GIT_INDEX_FILE="+tmpIndex)
 		// Rebuild changed index entries against its original snapshot while
 		// preserving unrelated staged files and index extension flags.
-		stagedTree, e := j.stagedTree(ctx)
+		stagedTree, e := j.StagedTree(ctx)
 		if e != nil {
 			return "", e
 		}
-		staged, e := j.snapshot(ctx, strings.TrimSpace(string(stagedTree)))
+		staged, e := j.Snapshot(ctx, strings.TrimSpace(string(stagedTree)))
 		if e != nil {
 			return "", e
 		}
-		baseSnapshot, e := j.snapshot(ctx, plan.Head)
+		baseSnapshot, e := j.Snapshot(ctx, plan.Head)
 		if e != nil {
 			return "", e
 		}
-		committedSnapshot, e := j.snapshot(ctx, state.Commit)
+		committedSnapshot, e := j.Snapshot(ctx, state.Commit)
 		if e != nil {
 			return "", e
 		}
@@ -122,7 +120,7 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 			if e != nil {
 				return "", e
 			}
-			r, e := j.exec(ctx, root, sb, []string{"git", "hash-object", "-w", "--stdin", "--no-filters"}, bytesReader(b), env)
+			r, e := j.Exec(ctx, root, sb, []string{"git", "hash-object", "-w", "--stdin", "--no-filters"}, bytes.NewReader(b), env)
 			if e != nil {
 				return "", e
 			}
@@ -135,7 +133,7 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 			}
 			indexInput.WriteString(mode + " " + strings.TrimSpace(r.Stdout) + "\t" + edit.Path + "\x00")
 		}
-		if _, e = j.exec(ctx, root, sb, []string{"git", "update-index", "-z", "--index-info"}, strings.NewReader(indexInput.String()), env); e != nil {
+		if _, e = j.Exec(ctx, root, sb, []string{"git", "update-index", "-z", "--index-info"}, strings.NewReader(indexInput.String()), env); e != nil {
 			return "", e
 		}
 		newIndex, e := os.ReadFile(tmpIndex)
@@ -147,14 +145,14 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 			return "", e
 		}
 		state.Stage = "publishing"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 		if _, e = policy.ResolveWrite(plan.IndexPath); e != nil {
 			return "", e
 		}
 		lockPath := plan.IndexPath + ".lock"
-		lock, e := createDeliveryIndexLock(plan.IndexPath, id)
+		lock, e := CreateIndexLock(plan.IndexPath, id)
 		if e != nil {
 			return "", fmt.Errorf("index lock held; delivery requires recovery: %w", e)
 		}
@@ -169,7 +167,7 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 			_ = os.Remove(lockPath)
 			return "", changes.ErrStale
 		}
-		currentRef, err := j.git(ctx, "symbolic-ref", "-q", "HEAD")
+		currentRef, err := j.Git(ctx, "symbolic-ref", "-q", "HEAD")
 		if err != nil || strings.TrimSpace(string(currentRef)) != plan.Ref {
 			_ = lock.Close()
 			_ = os.Remove(lockPath)
@@ -205,11 +203,11 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 				if !ok {
 					expected = changes.File{Kind: "absent"}
 				}
-				if now.Kind != expected.Kind || now.Digest != expected.Digest || gitFileMode(now.Kind, now.Mode) != expected.Mode {
+				if now.Kind != expected.Kind || now.Digest != expected.Digest || GitFileMode(now.Kind, now.Mode) != expected.Mode {
 					return "candidate commit retained; selected files changed during checks", changes.ErrStale
 				}
 			}
-			if _, e = j.exec(ctx, root, policy, []string{"git", "update-ref", "-m", "ccdp delivery " + id, plan.Ref, state.Commit, plan.Head}, nil, nil); e != nil {
+			if _, e = j.Exec(ctx, root, policy, []string{"git", "update-ref", "-m", "ccdp delivery " + id, plan.Ref, state.Commit, plan.Head}, nil, nil); e != nil {
 				return "", e
 			}
 		}
@@ -221,10 +219,9 @@ func (j *deliveryJob) publishLocal(ctx context.Context) (string, error) {
 			return "index updated; durable completion requires recovery", e
 		}
 		state.Stage = "committed"
-		if e = j.record(*state); e != nil {
+		if e = j.Record(*state); e != nil {
 			return "", e
 		}
 	}
-
 	return "", nil
 }

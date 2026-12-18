@@ -3,8 +3,6 @@ package execution
 import (
 	"context"
 	"os/exec"
-	"strconv"
-	"strings"
 
 	"ccdp/internal/sandbox"
 )
@@ -28,21 +26,10 @@ func FileWorkerProfile(policy *sandbox.Sandbox, readRoot string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	var profile string
 	if readRoot != "" {
-		profile, err = policy.ReadOnlyCommandProfileWithin(binary, readRoot)
-	} else {
-		profile, err = policy.Profile()
+		return policy.FileWorkerProfileWithin(binary, readRoot)
 	}
-	if err != nil {
-		return "", err
-	}
-	profile = strings.ReplaceAll(profile, "(allow process-fork)\n", "")
-	profile = strings.ReplaceAll(profile, "(allow process-exec)\n", "")
-	profile += "(deny process-fork)\n(deny network*)\n"
-	profile += "(allow process-exec (literal " + strconv.Quote(binary) + "))\n"
-	profile += "(deny process-exec (require-not (literal " + strconv.Quote(binary) + ")))\n"
-	return profile, nil
+	return policy.FileWorkerProfile(binary)
 }
 
 func StartFileWorker(ctx context.Context, policy *sandbox.Sandbox, profile string) (*Process, error) {

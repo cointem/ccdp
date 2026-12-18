@@ -1,4 +1,4 @@
-package agent
+package delivery
 
 import (
 	"context"
@@ -40,17 +40,17 @@ func TestDeliveryRecordFailureRetainsCandidateUntilCommitIsDurable(t *testing.T)
 			publishFailure := errors.New("publication paused after durable candidate commit")
 			failRecord := true
 			commits := 0
-			j := deliveryJob{
-				id: "plan", root: root, policy: sandbox.New(root), store: store, state: durable,
-				plan: deliveryPlan{Root: root, Head: head, IndexPath: filepath.Join(root, "index"),
+			j := Job{
+				ID: "plan", Root: root, Policy: sandbox.New(root), Store: store, State: durable,
+				Plan: Plan{Root: root, Head: head, IndexPath: filepath.Join(root, "index"),
 					OriginalIndex: original, Selected: selected.ID, CreatedAt: time.Now()},
-				git: func(_ context.Context, args ...string) ([]byte, error) {
+				Git: func(_ context.Context, args ...string) ([]byte, error) {
 					if args[0] == "rev-parse" {
 						return []byte(".git/hooks"), nil
 					}
 					return nil, errors.New("no hooks configuration")
 				},
-				record: func(s session.DeliveryRecorded) error {
+				Record: func(s session.DeliveryRecorded) error {
 					if s.Stage == "candidate_committed" && failRecord {
 						return recordFailure
 					}
@@ -58,13 +58,13 @@ func TestDeliveryRecordFailureRetainsCandidateUntilCommitIsDurable(t *testing.T)
 					return nil
 				},
 			}
-			j.head = func(context.Context) (string, error) {
-				if j.state.Stage == "candidate_committed" {
+			j.Head = func(context.Context) (string, error) {
+				if j.State.Stage == "candidate_committed" {
 					return "", publishFailure
 				}
 				return head, nil
 			}
-			j.exec = func(_ context.Context, _ string, _ *sandbox.Sandbox, argv []string, _ io.Reader, _ []string) (execution.Result, error) {
+			j.Exec = func(_ context.Context, _ string, _ *sandbox.Sandbox, argv []string, _ io.Reader, _ []string) (execution.Result, error) {
 				command := strings.Join(argv, " ")
 				switch command {
 				case "git rev-parse HEAD":
@@ -87,7 +87,7 @@ func TestDeliveryRecordFailureRetainsCandidateUntilCommitIsDurable(t *testing.T)
 					return execution.Result{}, nil
 				}
 			}
-			if _, err := j.run(context.Background()); !errors.Is(err, recordFailure) {
+			if _, err := j.Run(context.Background()); !errors.Is(err, recordFailure) {
 				t.Fatalf("record failure: %v", err)
 			}
 			if durable.Stage != "committing" || durable.Commit != "" {
@@ -98,9 +98,9 @@ func TestDeliveryRecordFailureRetainsCandidateUntilCommitIsDurable(t *testing.T)
 			}
 			// Restart from the actual saved state. The candidate is queried and
 			// imported without running git commit again.
-			j.state, failRecord = durable, false
+			j.State, failRecord = durable, false
 			before := commits
-			if _, err := j.run(context.Background()); !errors.Is(err, publishFailure) {
+			if _, err := j.Run(context.Background()); !errors.Is(err, publishFailure) {
 				t.Fatalf("resume failed before publication: %v", err)
 			}
 			if commits != before || durable.Stage != "candidate_committed" || durable.Commit != commit {
@@ -117,21 +117,21 @@ func TestDeliveryPushRecoveryQueriesBeforeRetry(t *testing.T) {
 	for _, remoteHasCommit := range []bool{true, false} {
 		t.Run(map[bool]string{true: "already-pushed", false: "not-pushed"}[remoteHasCommit], func(t *testing.T) {
 			var effects []string
-			j := deliveryJob{
-				plan:   deliveryPlan{Mode: "push", Remote: "origin", RemoteURL: "https://example.invalid/repo.git", Ref: "refs/heads/main"},
-				state:  session.DeliveryRecorded{Stage: "push_requested", Commit: strings.Repeat("a", 40)},
-				policy: &sandbox.Sandbox{AllowNetwork: true},
-				git: func(context.Context, ...string) ([]byte, error) {
+			j := Job{
+				Plan:   Plan{Mode: "push", Remote: "origin", RemoteURL: "https://example.invalid/repo.git", Ref: "refs/heads/main"},
+				State:  session.DeliveryRecorded{Stage: "push_requested", Commit: strings.Repeat("a", 40)},
+				Policy: &sandbox.Sandbox{AllowNetwork: true},
+				Git: func(context.Context, ...string) ([]byte, error) {
 					return []byte("https://example.invalid/repo.git"), nil
 				},
-				record: func(s session.DeliveryRecorded) error { effects = append(effects, "record:"+s.Stage); return nil },
+				Record: func(s session.DeliveryRecorded) error { effects = append(effects, "record:"+s.Stage); return nil },
 			}
-			j.exec = func(_ context.Context, _ string, _ *sandbox.Sandbox, argv []string, _ io.Reader, _ []string) (execution.Result, error) {
+			j.Exec = func(_ context.Context, _ string, _ *sandbox.Sandbox, argv []string, _ io.Reader, _ []string) (execution.Result, error) {
 				effects = append(effects, argv[1])
 				switch argv[1] {
 				case "ls-remote":
 					if remoteHasCommit {
-						return execution.Result{Stdout: j.state.Commit + "\t" + j.plan.Ref + "\n"}, nil
+						return execution.Result{Stdout: j.State.Commit + "\t" + j.Plan.Ref + "\n"}, nil
 					}
 					return execution.Result{}, nil
 				case "push":

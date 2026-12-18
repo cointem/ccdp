@@ -3,9 +3,9 @@ package agent
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
+	"ccdp/internal/compaction"
 	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
@@ -186,41 +186,7 @@ func (a *Agent) reduceContext(ctx context.Context, manual bool, req *llm.Complet
 }
 
 func compactHistorySpans(history []messages.Message, keep, budget int) (head, toSummarize, keptTail []messages.Message, lastTs time.Time, ok bool) {
-	if len(history) <= 1+keep && estimateHistoryTokens(history) <= budget && historyAttachmentBytes(history) <= maxAttachmentBytes {
-		return nil, nil, nil, time.Time{}, false
-	}
-	cut := compactCut(history, keep, budget)
-	// The request has a separate raw-attachment budget. Move complete older
-	// groups into the summary even when their text fits in the context window.
-	if historyAttachmentBytes(history[cut:]) > maxAttachmentBytes {
-		cut = compactAttachmentCut(history, cut, maxAttachmentBytes)
-	}
-	if cut <= 0 {
-		return nil, nil, nil, time.Time{}, false
-	}
-	// History does not contain the wire system prompt. Preserve only any
-	// explicit leading system facts; pinning history[0] would permanently keep
-	// the first user message and make compaction ineffective for short sessions.
-	headLen := 0
-	for headLen < cut && history[headLen].Role == messages.RoleSystem {
-		headLen++
-	}
-	head = messages.Clone(history[:headLen])
-	toSummarize = messages.Clone(history[headLen:cut])
-	keptTail = messages.Clone(history[cut:])
-	// Preserve the latest real user input verbatim even if a long current turn
-	// moved its completed tool groups into the summary.
-	for i := len(history) - 1; i >= headLen; i-- {
-		if history[i].Role != messages.RoleUser || history[i].InternalSource != "" || strings.HasPrefix(history[i].Content, summaryPrefix) {
-			continue
-		}
-		if i < cut {
-			keptTail = append(messages.Clone(history[i:i+1]), keptTail...)
-		}
-		break
-	}
-	lastTs = history[cut-1].CreatedAt
-	return head, toSummarize, keptTail, lastTs, len(toSummarize) > 0
+	return compaction.SplitHistory(history, keep, budget, maxAttachmentBytes)
 }
 
 // commitCompactionWithOutputs rebuilds history as the leading facts plus a summary user

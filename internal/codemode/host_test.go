@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"ccdp/internal/execution"
 	"ccdp/internal/testenv"
+	"ccdp/internal/workerdispatch"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -36,9 +37,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprint(os.Stdout, "isolated")
 		os.Exit(0)
 	}
-	if len(os.Args) == 2 && os.Args[1] == WorkerArgument {
-		os.Exit(WorkerMain(os.Stdin, os.Stdout))
-	}
+	workerdispatch.RunIfWorker()
 	os.Exit(m.Run())
 }
 func runTest(t *testing.T, code string, bindings map[string]Binding) (Summary, error) {

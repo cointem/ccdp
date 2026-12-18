@@ -370,9 +370,6 @@ func (a *Agent) inheritBorrowedTools(lease *tools.Lease) {
 		if !ok || tool == nil {
 			continue
 		}
-		if _, desktop := tool.(*tools.ComputerTool); desktop {
-			continue
-		}
 		a.services.registry.RegisterIn("inherited", tool)
 		a.discovery.deferTools[name] = true
 	}
@@ -430,7 +427,6 @@ func childOptionsFromParent(a *Agent, purpose string) (config.Config, Options, e
 	}
 	cfg.SessionID = ""
 	cfg.EnableGuardian = config.BoolPtr(false)
-	cfg.ComputerUseEnabled = false
 	// The constructor filters cfg.Hooks to decision hooks. It must not replay
 	// project lifecycle commands, start MCP servers, or write project memory state as
 	// a startup side effect. Parent SubagentStart/Stop callbacks remain around

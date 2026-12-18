@@ -63,13 +63,12 @@ const (
 	KindOrchestration
 	KindProcessRead
 	KindProcessStop
-	KindComputer
 )
 
 func (k ToolKind) Concurrent() bool { return k == KindRead || k == KindProcessRead }
 
 func (k ToolKind) NeedsReview() bool {
-	return k == KindUnknown || k == KindWrite || k == KindShell || k == KindProcess || k == KindNetwork || k == KindComputer
+	return k == KindUnknown || k == KindWrite || k == KindShell || k == KindProcess || k == KindNetwork
 }
 
 // Policy is the persistent, config-file-supplied rule set.
@@ -251,11 +250,6 @@ func (m *Manager) Check(toolName string, args map[string]any, kind ToolKind) (De
 		return DecisionAsk, fmt.Sprintf("%s requires approval", toolName)
 	case KindRead, KindState, KindNetwork, KindDelegate, KindOrchestration, KindProcessRead, KindProcessStop:
 		return DecisionAllow, "built-in capability"
-	case KindComputer:
-		if mode == ModeAuto {
-			return DecisionAllow, "desktop enabled for this session"
-		}
-		return DecisionAsk, "desktop access requires approval"
 	case KindProcess:
 		if mode == ModeAuto {
 			return DecisionAllow, "owned process input in automatic mode"

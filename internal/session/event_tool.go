@@ -171,7 +171,6 @@ type ToolStarted struct {
 }
 
 type ToolFinished struct {
-	Image            *BlobRef                `json:"image,omitempty"`
 	Process          *protocol.ProcessOutput `json:"process,omitempty"`
 	CompletionIDs    []string                `json:"completion_ids,omitempty"`
 	Failure          *protocol.ToolFailure   `json:"failure,omitempty"`
@@ -278,14 +277,6 @@ func (e ToolStarted) validate() error {
 }
 
 func (e ToolFinished) validate() error {
-	if e.Image != nil {
-		if err := e.Image.validate(); err != nil {
-			return err
-		}
-		if e.Image.MediaType != "image/jpeg" && e.Image.MediaType != "image/png" {
-			return errors.New("tool image must be JPEG or PNG")
-		}
-	}
 	if e.Call != nil {
 		if err := e.Call.validate(); err != nil {
 			return err

@@ -18,9 +18,11 @@ import (
 
 	"ccdp/internal/runtimepath"
 	"ccdp/internal/sandbox"
+	"ccdp/internal/workerdispatch"
 )
 
-const executorArgument = "--ccdp-internal-executor-v2"
+const ExecutorArgument = "--ccdp-internal-executor-v2"
+const executorArgument = ExecutorArgument
 const wireLimit = 1 << 20
 const streamChunk = 64 << 10
 
@@ -86,21 +88,23 @@ func readFrame(r io.Reader, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// The internal entry is also available in Go test binaries. It runs before
-// application initialization, so no provider keys or plugins are loaded here.
+// Register the internal executor worker without exiting during init();
+// entrypoints invoke workerdispatch.RunIfWorker before loading configuration.
 func init() {
-	if len(os.Args) == 2 && os.Args[1] == executorArgument {
-		out := os.NewFile(3, "executor-output")
-		if out == nil {
-			os.Exit(2)
-		}
-		syscall.CloseOnExec(int(out.Fd()))
-		err := serveExecutor(os.Stdin, os.Stdout, out)
-		if err != nil && !errors.Is(err, io.EOF) {
-			os.Exit(1)
-		}
-		os.Exit(0)
+	workerdispatch.Register(ExecutorArgument, runExecutorMain)
+}
+
+func runExecutorMain() int {
+	out := os.NewFile(3, "executor-output")
+	if out == nil {
+		return 2
 	}
+	syscall.CloseOnExec(int(out.Fd()))
+	err := serveExecutor(os.Stdin, os.Stdout, out)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 1
+	}
+	return 0
 }
 
 var controllers sync.Map

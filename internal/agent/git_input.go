@@ -55,7 +55,7 @@ func (a *Agent) gitEntries(ctx context.Context, id protocol.CommandID, ref strin
 		if mode == 0160000 {
 			kind = "submodule"
 		}
-		files[path] = reviewFile{path, kind, uint32(mode) & 0777, oid}
+		files[path] = reviewFile{Path: path, Kind: kind, Mode: uint32(mode) & 0777, OID: oid}
 	}
 	return files, nil
 }

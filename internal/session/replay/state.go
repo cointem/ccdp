@@ -259,7 +259,6 @@ func (p *State) FinalizeRecovery() {
 	// lost during a crash, recover a legal tool-result pair from the raw facts
 	// without executing the tool again. Sort by the frozen call ordinal when
 	// available; old logs retain their append order via rawFinishedOrder.
-	var recoveredImages []toolFactKey
 	for _, key := range p.orderedFinishedIDs() {
 		if p.projected[key] {
 			continue
@@ -308,12 +307,6 @@ func (p *State) FinalizeRecovery() {
 		message.ID = toolResultMessageID(key, result.Text, result.Status)
 		p.insertRecoveredToolResult(key, message)
 		p.projected[key] = true
-		if finished.Image != nil {
-			recoveredImages = append(recoveredImages, key)
-		}
-	}
-	for _, key := range recoveredImages {
-		p.recoverToolImage(key)
 	}
 }
 

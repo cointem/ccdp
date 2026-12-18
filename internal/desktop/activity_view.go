@@ -32,7 +32,7 @@ var activityActions = map[string]activityAction{
 	"spawnagent": {"chat", "启动", "子任务"}, "sendmessage": {"chat", "发送", "消息"},
 	"followupagent": {"chat", "继续", "子任务"}, "waitagent": {"chat", "等待", "子任务"},
 	"listagents": {"chat", "列出", "子任务"}, "readagent": {"book", "读取", "子任务结果"},
-	"stopagent": {"stop", "停止", "子任务"}, "computer": {"code", "操作", "电脑"},
+	"stopagent": {"stop", "停止", "子任务"},
 }
 
 type activityArgs struct {

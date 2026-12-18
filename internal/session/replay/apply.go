@@ -131,16 +131,6 @@ func (p *State) Apply(event session.Event) (err error) {
 			p.History = append(p.History, toolMessage)
 			p.historyStep = append(p.historyStep, e.StepID)
 		}
-		// Images follow the complete batch of tool results. Keeping them in a
-		// separate multimodal user message works across the existing providers
-		// without interrupting assistant/tool-result pairing.
-		for _, result := range e.Results {
-			key := p.resolveToolFactKey(e.TurnID, e.StepID, result.CallID)
-			if finished, ok := p.finishedTools[key]; ok && finished.Image != nil {
-				p.History = append(p.History, toolImageMessage(key, finished.Image))
-				p.historyStep = append(p.historyStep, e.StepID)
-			}
-		}
 	case *session.TasksChanged:
 		p.Tasks = append([]session.Task(nil), e.Tasks...)
 	case *session.GoalChanged:

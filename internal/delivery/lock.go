@@ -1,4 +1,4 @@
-package agent
+package delivery
 
 import (
 	"errors"
@@ -11,7 +11,8 @@ import (
 	"ccdp/internal/atomicfile"
 )
 
-func validateDeliveryCandidate(dir string) error {
+// ValidateCandidate ensures dir is an owned temporary delivery candidate directory.
+func ValidateCandidate(dir string) error {
 	if filepath.Clean(filepath.Dir(dir)) != filepath.Clean(os.TempDir()) || !strings.HasPrefix(filepath.Base(dir), "ccdp-delivery-") {
 		return errors.New("unowned delivery candidate")
 	}
@@ -25,11 +26,12 @@ func validateDeliveryCandidate(dir string) error {
 	return nil
 }
 
-func removeDeliveryCandidate(dir string) error {
+// RemoveCandidate safely deletes a validated delivery candidate directory.
+func RemoveCandidate(dir string) error {
 	if dir == "" {
 		return nil
 	}
-	if err := validateDeliveryCandidate(dir); err != nil {
+	if err := ValidateCandidate(dir); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -40,15 +42,16 @@ func removeDeliveryCandidate(dir string) error {
 
 // The extra hard link proves ownership without putting metadata in Git's
 // binary index.lock. Callers must hold changes.LockWorkspace throughout.
-func deliveryIndexOwnerPath(index, id string) (string, error) {
+func indexOwnerPath(index, id string) (string, error) {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
 		return "", errors.New("invalid delivery plan id")
 	}
 	return index + ".ccdp-" + id + ".lock", nil
 }
 
-func recoverDeliveryIndexLock(index, id string) error {
-	owner, err := deliveryIndexOwnerPath(index, id)
+// RecoverIndexLock removes a stale Git index.lock only when ownership by id is proven.
+func RecoverIndexLock(index, id string) error {
+	owner, err := indexOwnerPath(index, id)
 	if err != nil {
 		return err
 	}
@@ -79,8 +82,9 @@ func recoverDeliveryIndexLock(index, id string) error {
 	return atomicfile.SyncDir(filepath.Dir(index))
 }
 
-func createDeliveryIndexLock(index, id string) (*os.File, error) {
-	owner, err := deliveryIndexOwnerPath(index, id)
+// CreateIndexLock creates an ownership-linked Git index.lock for delivery plan id.
+func CreateIndexLock(index, id string) (*os.File, error) {
+	owner, err := indexOwnerPath(index, id)
 	if err != nil {
 		return nil, err
 	}

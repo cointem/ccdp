@@ -39,13 +39,8 @@ func (a *Agent) admitToolStartOwned(tc messages.ToolCall, tool tools.Tool, execu
 	}
 	a.mu.Lock()
 	revoking := a.capabilities.capabilityRevoking
-	desktopEnabled := a.services.cfg.ComputerUseEnabled && a.children.childState == nil
 	a.mu.Unlock()
-	_, desktop := tool.(*tools.ComputerTool)
-	if desktop && !desktopEnabled {
-		return fmt.Errorf("permission denied: Computer requires an explicitly enabled root session")
-	}
-	if revoking && !controlTool(tool, tc.Arguments) && !desktop {
+	if revoking && !controlTool(tool, tc.Arguments) {
 		return fmt.Errorf("execution environment is quarantined; invocation was not started")
 	}
 	if denied, reason := a.services.perms.HardDeny(tc.Name, tc.Arguments); denied {

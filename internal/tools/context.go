@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"ccdp/internal/computer"
 	"ccdp/internal/fsops"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
@@ -42,8 +41,6 @@ type Context struct {
 	ProcessEvent    func(protocol.ProcessEvent) (string, error)
 	// Resources owns the session's file state and process handles.
 	Resources *Resources
-	// Computer is an explicit root-session desktop grant, independent of Sandbox.
-	Computer *computer.Controller
 	// ReplaceTodos commits a validated task replacement through the session owner.
 	// It must publish the new list only after its durable commit succeeds.
 	ReplaceTodos func([]TodoState) error

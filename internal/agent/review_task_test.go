@@ -10,6 +10,7 @@ import (
 
 	"ccdp/internal/config"
 	"ccdp/internal/protocol"
+	"ccdp/internal/review"
 	"ccdp/internal/session"
 )
 
@@ -96,10 +97,10 @@ func TestReviewCRLFAndCustomFilter(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer func() { os.RemoveAll(copy.dir); copy.owner.Close() }()
-	_, count, e := copy.task(context.Background(), cmd.Workflow)
-	if e != nil || count != 0 || copy.excluded["new.dat"] == "" {
-		t.Fatalf("count=%d excluded=%v err=%v", count, copy.excluded, e)
+	defer func() { os.RemoveAll(copy.Dir); copy.Owner.Close() }()
+	_, count, e := copy.BuildTask(context.Background(), cmd.Workflow)
+	if e != nil || count != 0 || copy.Excluded["new.dat"] == "" {
+		t.Fatalf("count=%d excluded=%v err=%v", count, copy.Excluded, e)
 	}
 }
 
@@ -109,16 +110,16 @@ func TestReviewCleanupPreservesActiveOwner(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer os.RemoveAll(dir)
-	owner, e := ownReviewDirectory(dir)
+	owner, e := review.OwnDirectory(dir)
 	if e != nil {
 		t.Fatal(e)
 	}
-	cleanAbandonedReviews()
+	review.CleanAbandoned()
 	if _, e = os.Stat(dir); e != nil {
 		t.Fatal("removed live review", e)
 	}
 	owner.Close()
-	cleanAbandonedReviews()
+	review.CleanAbandoned()
 	if _, e = os.Stat(dir); !os.IsNotExist(e) {
 		t.Fatal("orphan not removed", e)
 	}

@@ -18,12 +18,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"ccdp/internal/agent"
-	"ccdp/internal/codemode"
-	"ccdp/internal/computer"
 	"ccdp/internal/config"
 	"ccdp/internal/permissions"
 	"ccdp/internal/session/archive"
 	"ccdp/internal/tui"
+	"ccdp/internal/workerdispatch"
 )
 
 const version = "0.2.0"
@@ -34,9 +33,7 @@ const version = "0.2.0"
 const maxCLIPromptBytes = 4 << 20
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == codemode.WorkerArgument {
-		os.Exit(codemode.WorkerMain(os.Stdin, os.Stdout))
-	}
+	workerdispatch.RunIfWorker()
 	if len(os.Args) > 1 && isCodingCommand(os.Args[1]) {
 		os.Exit(runCodingCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
@@ -49,7 +46,6 @@ func main() {
 		continueFlag   = flag.Bool("c", false, "open the session picker on start (continue a session)")
 		replayFlag     = flag.String("replay", "", "print a saved session as a markdown replay and exit")
 		modeFlag       = flag.String("mode", "", "permission mode: auto|manual (default: auto)")
-		computerFlag   = flag.Bool("computer-use", false, "enable macOS desktop screenshots and input for this launch (requires OS permissions)")
 		listSessions   = flag.Bool("l", false, "list saved sessions and exit")
 		showVersion    = flag.Bool("version", false, "print version and exit")
 		noWarnMissing  = flag.Bool("y", false, "do not prompt on missing config")
@@ -147,7 +143,6 @@ Flags:
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	cfg.ComputerUseEnabled = *computerFlag
 
 	// Resolve workspace.
 	workspaceInput := cfg.Workspace
@@ -206,13 +201,6 @@ Flags:
 		// render it without constructing an Agent, MCP host, or writer lock.
 		fmt.Println(archive.Markdown(snap))
 		return
-	}
-
-	if cfg.ComputerUseEnabled {
-		if err := computer.RequestAccess(context.Background()); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
-			os.Exit(1)
-		}
 	}
 
 	if cfg.ResolveProvider(cfg.Model).APIKey == "" && !*noWarnMissing {

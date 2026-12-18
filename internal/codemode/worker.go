@@ -6,13 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
+
+	"ccdp/internal/workerdispatch"
 )
+
+func init() {
+	workerdispatch.Register(WorkerArgument, func() int {
+		return WorkerMain(os.Stdin, os.Stdout)
+	})
+}
 
 //go:embed bootstrap.js
 var bootstrap string

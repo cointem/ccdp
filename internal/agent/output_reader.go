@@ -3,21 +3,16 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"unicode/utf8"
 
+	"ccdp/internal/compaction"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 )
 
 func renderToolOutput(message messages.Message) string {
-	if !message.DisplayTruncated || message.OutputRef == nil || strings.Contains(message.Content, message.OutputRef.Hash) {
-		return message.Content
-	}
-	return message.Content + fmt.Sprintf("\n[Output shortened. Original: %d bytes. ReadOutput output_id=%q offset=0 limit=16384]",
-		message.OutputRef.Size, message.OutputRef.Hash)
+	return compaction.RenderToolOutput(message)
 }
 
 // readOutput grants access only to tool output referenced by this session.
