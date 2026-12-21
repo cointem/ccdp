@@ -26,6 +26,51 @@ import (
 	"ccdp/internal/workspace"
 )
 
+// hardAdmitTool resolves the frozen tool implementation and applies the
+// non-overridable admission gates: child/guardian hard policy, explicit hard denies, strict-sandbox network blocks, and
+// config-level custom-tool permissions. These must run before any hook,
+// permission override, or Tool.Run; a name a custom/plugin scope can shadow is
+// never used to classify capability. configuredAllow reports the custom "allow" setting; it does not bypass hooks.
+func (a *Agent) hardAdmitTool(tc messages.ToolCall, journal toolJournalContext) (tool tools.Tool, output string, configuredAllow, denied bool) {
+	tool, ok := journal.toolLease.Get(tc.Name)
+	if denied, reason := ChildToolGate(a, tc, tool); denied {
+		a.emit(toolEvent(tc, "denied", reason))
+		return nil, fmt.Sprintf("permission denied: %s", reason), false, true
+	}
+	if !ok {
+		a.emit(toolEvent(tc, "error", "unknown tool "+tc.Name))
+		return nil, fmt.Sprintf("Error: unknown tool %q", tc.Name), false, true
+	}
+	if purpose, _, _, child := ChildRuntime(a); child && (purpose == childPurposeGuardian || a.children.childState.readOnlyWorkspace) && (!readOnlyImplementation(tool) || (purpose == childPurposeGuardian && toolKind(tool) != permissions.KindRead)) && !(isTaskChild(purpose) && childMessageTool(tool)) {
+		reason := fmt.Sprintf("guardian hard deny: tool %q is not the built-in read-only implementation", tc.Name)
+		a.emit(toolEvent(tc, "denied", reason))
+		return nil, fmt.Sprintf("permission denied: %s", reason), false, true
+	}
+	// Explicit hard denials are checked before any custom permission, Go-hook,
+	// or shell-hook allow path. Hooks can add an approval requirement, but they
+	// must never turn an always-deny/dangerous invocation into an execution.
+	if denied, reason := a.services.perms.HardDeny(tc.Name, tc.Arguments); denied {
+		a.emit(toolEvent(tc, "denied", reason))
+		return nil, fmt.Sprintf("permission denied: %s", reason), false, true
+	}
+
+	// Custom tools may carry a config-level permission override that bypasses
+	// the normal approval gate ("allow" runs it, "deny" refuses it).
+	a.mu.Lock()
+	perm, isCustom := a.discovery.customPerms[tc.Name]
+	a.mu.Unlock()
+	if isCustom {
+		switch perm {
+		case "allow":
+			return tool, "", true, false
+		case "deny":
+			a.emit(toolEvent(tc, "denied", "denied by tool config"))
+			return nil, fmt.Sprintf("permission denied: %s is configured with permission \"deny\"", tc.Name), false, true
+		}
+	}
+	return tool, "", false, false
+}
+
 func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, journal toolJournalContext, execution *toolJournalExecution, invocationPolicy *sandbox.Sandbox) tooling.Result {
 	a.mu.Lock()
 	cfg := cloneConfig(a.services.cfg)
@@ -309,4 +354,148 @@ func (a *Agent) buildToolContext(tc messages.ToolCall, turnCtx context.Context, 
 		tctx.Owner = resources.Owner()
 	}
 	return tctx
+}
+
+// All execution paths share this gate, including direct calls and approvals.
+func (a *Agent) toolExecutionError() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.services.persistenceErr != nil {
+		return fmt.Errorf("session persistence failed: %w", a.services.persistenceErr)
+	}
+	if a.lifecycle.closing || a.lifecycle.closed || a.turn.interruptFlag {
+		return context.Canceled
+	}
+	ctx := a.turn.turnCtx
+	if ctx == nil {
+		ctx = a.lifecycle.rootCtx
+	}
+	if ctx != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
+// Approval and guardian work may have waited while settings changed. Recheck
+// the current non-overridable gates against the already selected implementation
+// at the common start boundary, including callers that bypass the UI pipeline.
+func (a *Agent) admitToolStartOwned(tc messages.ToolCall, tool tools.Tool, execution *toolJournalExecution) error {
+	a.settingsCommitMu.RLock()
+	defer a.settingsCommitMu.RUnlock()
+	if err := a.toolExecutionError(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	revoking := a.capabilities.capabilityRevoking
+	a.mu.Unlock()
+	if revoking && !controlTool(tool, tc.Arguments) {
+		return fmt.Errorf("execution environment is quarantined; invocation was not started")
+	}
+	if denied, reason := a.services.perms.HardDeny(tc.Name, tc.Arguments); denied {
+		return fmt.Errorf("permission denied: %s", reason)
+	}
+	if a.discovery.customPerms[tc.Name] == "deny" {
+		return fmt.Errorf("permission denied: %s is denied by tool config", tc.Name)
+	}
+	if ctx := execution.ctx.context; ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return execution.start(a, tc)
+}
+
+// executeToolResultWithJournal runs one call through admission, hooks and
+// execution, recording its outcome before returning the structured result.
+func (a *Agent) executeToolResultWithJournal(tc messages.ToolCall, journal toolJournalContext) (result tooling.Result) {
+	a.emitToolPhase(tc, protocol.ExecutionQueued)
+	execution := &toolJournalExecution{ctx: journal}
+	defer func() {
+		result.Failure = execution.failure
+		ev := toolEvent(tc, result.Status, "")
+		ev.Kind, ev.Tool.Phase, ev.Tool.Failure = protocol.EventToolPhase, protocol.ExecutionCompleted, execution.failure
+		a.emit(ev)
+	}()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = tooling.Result{Output: fmt.Sprintf("tool execution panicked; outcome unknown: %v", recovered), IsError: true}
+			if !execution.finished {
+				execution.setStatus("unknown")
+			}
+		}
+		if execution.finished {
+			result.Status = execution.status
+			result.OutputID = execution.outputID
+			return
+		}
+		// A rejected call never crossed the durable start boundary. Its
+		// status follows the control path rather than the output text.
+		if execution.status == "" && !execution.started {
+			if a.interrupted() {
+				execution.setStatus("cancelled")
+			} else {
+				execution.setStatus("denied")
+			}
+		}
+		if err := execution.finish(a, tc, result.Output, result.IsError); err != nil {
+			execution.setStatus("error")
+			result = tooling.Result{Output: "session persistence failed: " + err.Error(), IsError: true}
+		}
+		result.Status = execution.status
+		result.OutputID = execution.outputID
+		if !journal.program && result.Code == nil {
+			preview := a.toolOutputPreview(result.Output, 0, execution.outputID)
+			result.DisplayTruncated = result.DisplayTruncated || preview != result.Output
+			result.Output = preview
+		}
+	}()
+	return (tooling.Executor{}).Run(&toolAuthority{agent: a, call: tc, journal: journal, execution: execution})
+}
+
+// dispatchToolsForContext settles a batch and projects its model output in
+// call order, independently of the order in which concurrent reads finish.
+func (a *Agent) dispatchToolsForContext(calls []messages.ToolCall, jc toolJournalContext) ([]tooling.Result, error) {
+	n := jc.maxParallel
+	if n == 0 {
+		a.mu.Lock()
+		n = a.services.cfg.MaxParallelTools
+		a.mu.Unlock()
+	}
+	if n < 1 {
+		n = 1
+	}
+	calls = messages.Clone([]messages.Message{{ToolCalls: calls}})[0].ToolCalls
+	invocations := make([]tooling.Invocation, len(calls))
+	for i, call := range calls {
+		invocations[i] = toolInvocation{agent: a, call: call, journal: withToolCallIndex(jc, i)}
+	}
+	results := (tooling.Executor{MaxParallel: n}).Execute(invocations)
+
+	_, err := a.projectToolResults(jc, calls, results)
+	return results, err
+}
+
+func withToolCallIndex(jc toolJournalContext, index int) toolJournalContext {
+	jc.callIndex = index
+	return jc
+}
+
+// toolInvocation bridges runtime admission and journal settlement into the
+// scheduler. It retains the frozen call index even when reads finish out of order.
+type toolInvocation struct {
+	agent   *Agent
+	call    messages.ToolCall
+	journal toolJournalContext
+}
+
+func (c toolInvocation) ReadOnly() bool { return c.agent.toolCallIsReadOnly(c.journal, c.call) }
+
+func (c toolInvocation) Execute() tooling.Result {
+	a := c.agent
+	if a.interrupted() {
+		output := "interrupted before execution"
+		if err := a.finishUnexecutedToolWithStatus(c.journal, c.call, output, true, "cancelled"); err != nil {
+			output = "session persistence failed: " + err.Error()
+		}
+		return tooling.Result{Output: output, IsError: true, Status: "cancelled"}
+	}
+	return a.executeToolResultWithJournal(c.call, c.journal)
 }

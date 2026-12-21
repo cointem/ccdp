@@ -2,9 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"ccdp/internal/events"
+	"ccdp/internal/hooks"
+	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 )
 
@@ -37,4 +41,425 @@ func (a *Agent) beginTurnLocked(label, text string) {
 		primary.version = a.modelsState.activeBinding.version + 1
 		a.modelsState.activeBinding = primary
 	}
+}
+
+// interrupted reports whether the current turn was interrupted or stopped.
+func (a *Agent) interrupted() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.turn.interruptFlag
+}
+
+// interrupt cancels preparation, hooks, model calls and tools for this turn.
+func (a *Agent) interrupt() {
+	a.cancelWork("interrupted by user")
+}
+
+func (a *Agent) cancelWork(reason string) {
+	a.pauseGoal(reason)
+	a.mu.Lock()
+	a.turn.interruptFlag = true
+	cancel := a.turn.turnCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if a.services.supervisor != nil {
+		a.services.supervisor.cancelDelegated(a)
+	}
+}
+
+// runTurn processes one user message through the full agent loop:
+// Infer → ToolDispatch → ApprovalGate → Compact.
+func (a *Agent) runTurn(input turnInput) {
+	var turnErr error
+	a.mu.Lock()
+	startedAt := a.turn.workStartedAt
+	turnCtx := a.turn.turnCtx
+	a.mu.Unlock()
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
+	defer a.lifecycle.turnWG.Done()
+	// Completion is enqueued before Done. The owner retains the busy reservation
+	// through terminal publication; Close drains the completion lane after Wait.
+	defer a.turnFinished()
+	text := input.Text
+	userMessage := input.message()
+	if input.historyNotificationPending {
+		a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(userMessage.Role), Content: userMessage.Content})
+	}
+	// Turn lifecycle facts are admitted before hooks, history publication, or
+	// any provider/tool side effect. The first model step is reserved here; a
+	// later beginStep uses the same monotonically increasing sequence.
+	a.mu.Lock()
+	turnSeq := a.sequences.turnSeq
+	firstStep := a.sequences.stepSeq + 1
+	a.mu.Unlock()
+	turnID := fmt.Sprintf("turn-%d", turnSeq)
+	turnStarted := false
+	if err := a.startTurnJournal(turnID, fmt.Sprintf("step-%d", firstStep), string(input.ID)); err != nil {
+		a.failTurnPersistence(err)
+		return
+	}
+	turnStarted = true
+	defer func() {
+		if !turnStarted {
+			return
+		}
+		if err := a.finishTurnOutcome(turnSeq, turnErr, time.Since(startedAt)); err != nil {
+			a.failTurnPersistence(err)
+		}
+	}()
+
+	finishCheckpoint, checkpointErr := a.beginAutomaticCheckpoint(turnCtx, turnID, text, userMessage.ID)
+	if checkpointErr != nil {
+		if errors.Is(checkpointErr, context.Canceled) || errors.Is(checkpointErr, context.DeadlineExceeded) {
+			return
+		}
+		turnErr = fmt.Errorf("checkpoint: %w", checkpointErr)
+		a.emit(protocol.EventView{Kind: protocol.EventError, Text: turnErr.Error()})
+		return
+	}
+	defer func() {
+		// The model has finished. Snapshot sealing and session persistence can
+		// take time, but must not keep advertising a live response stream.
+		a.setPhase(protocol.PhaseFinalizing)
+		finishCheckpoint()
+	}()
+
+	// Preparation and hooks share the cancellable lifetime of the turn.
+	hookCtx := turnCtx
+	if !input.goalContinuation {
+		ho := a.runHookWithJournal(hookCtx, hooks.EventUserPromptSubmit, func(hctx context.Context) hooks.Output {
+			return a.services.hooks.UserPromptSubmit(hctx, text)
+		})
+		// A hook killed by user cancellation is a cancelled turn, not a hook
+		// policy rejection. Durable recording failures retain their failure gate.
+		if hookCtx.Err() != nil {
+			return
+		}
+		if ho.Continue != nil && !*ho.Continue {
+			a.cancelWorkFromWorker(ho.Reason)
+		}
+		if ho.Decision == hooks.DecisionBlock || ho.Decision == hooks.DecisionDeny {
+			reason := ho.Reason
+			if reason == "" {
+				reason = "blocked by UserPromptSubmit hook"
+			}
+			a.emit(protocol.EventView{Kind: protocol.EventUserMessage, Text: text, MessageID: userMessage.ID})
+			turnErr = errors.New(reason)
+			a.emit(protocol.EventView{Kind: protocol.EventError, Text: reason})
+			return
+		} else if ho.Continue != nil && !*ho.Continue {
+			// {"continue": false} from a hook stops the agent loop entirely
+			// (Claude Code hook semantics).
+			reason := ho.Reason
+			if reason == "" {
+				reason = "stopped by UserPromptSubmit hook"
+			}
+			a.emit(protocol.EventView{Kind: protocol.EventUserMessage, Text: text, MessageID: userMessage.ID})
+			turnErr = errors.New(reason)
+			a.emit(protocol.EventView{Kind: protocol.EventError, Text: reason})
+			return
+		} else if ho.AdditionalContext != "" {
+			// Hook-provided context rides along as a system message.
+			if err := a.appendHistory(messages.Message{
+				Role: messages.RoleSystem, Content: ho.AdditionalContext, CreatedAt: time.Now(),
+			}); err != nil {
+				a.failTurnPersistence(err)
+				return
+			}
+		}
+
+	}
+	if !input.goalContinuation {
+		a.emit(protocol.EventView{Kind: protocol.EventUserMessage, Text: text, MessageID: userMessage.ID})
+	}
+	if !input.historyAppended {
+		if err := a.appendHistory(userMessage); err != nil {
+			a.failTurnPersistence(err)
+			return
+		}
+	}
+
+	steps := 0
+	continueCount := 0
+	preparation := stepPreparation{}
+	for {
+		if a.interrupted() {
+			a.postTurnNote(turnNoteRecorded{interrupted: true})
+			a.emitStatus("turn interrupted")
+			return
+		}
+		if !a.goalBeforeStep() {
+			a.reportStoppedGoal()
+			return
+		}
+		cfg := a.configSnapshot()
+		if cfg.MaxTurns > 0 && steps >= cfg.MaxTurns {
+			turnErr = &turnStopError{status: protocol.TurnLimited, reason: fmt.Sprintf("model step limit reached (%d); task completion was not confirmed", cfg.MaxTurns)}
+			a.emitStatus("%s", turnErr)
+			return
+		}
+		a.setPhase(protocol.PhasePreparing)
+		prepared, err := a.prepareStep(turnCtx, &preparation)
+		if err != nil {
+			if errors.Is(err, errGoalStopped) {
+				a.reportStoppedGoal()
+				return
+			}
+			if a.interrupted() || turnCtx.Err() != nil && errors.Is(err, turnCtx.Err()) {
+				return
+			}
+			var inputErr *stepInputError
+			if errors.As(err, &inputErr) {
+				turnErr = err
+				a.emit(protocol.EventView{Kind: protocol.EventError, Text: err.Error()})
+			} else {
+				a.failTurnPersistence(err)
+			}
+			return
+		}
+		steps++
+		a.emitStatus("thinking…")
+		outcome := a.runStep(turnCtx, prepared, &continueCount)
+		if outcome.action == stepInvalidToolCall {
+			if a.interrupted() {
+				a.postTurnNote(turnNoteRecorded{interrupted: true})
+				return
+			}
+			if turnCtx.Err() != nil {
+				return
+			}
+			if preparation.toolCallError == nil && (cfg.MaxTurns <= 0 || steps < cfg.MaxTurns) {
+				preparation.toolCallError = outcome.err
+				a.emitStatus("工具调用格式有误，正在请求模型重新生成…")
+				continue
+			}
+			a.emit(protocol.EventView{Kind: protocol.EventError, Text: outcome.err.Error()})
+		}
+		if outcome.action == stepRecoverContext && !preparation.contextRecovered {
+			preparation.contextRecovered = true
+			changed, recoveryErr := a.prepareContextForRequest(turnCtx, prepared.request, true, prepared.runtime)
+			if a.interrupted() || turnCtx.Err() != nil {
+				if a.interrupted() {
+					a.postTurnNote(turnNoteRecorded{interrupted: true})
+				}
+				return
+			}
+			if errors.Is(recoveryErr, errGoalStopped) {
+				a.reportStoppedGoal()
+				return
+			}
+			if recoveryErr != nil {
+				outcome.err = recoveryErr
+			}
+			if recoveryErr == nil && changed {
+				continue
+			}
+		}
+		if outcome.err != nil {
+			turnErr = outcome.err
+			if outcome.action == stepRecoverContext {
+				a.emit(protocol.EventView{Kind: protocol.EventError, Text: outcome.err.Error()})
+			}
+			return
+		}
+		if outcome.action == stepRetry {
+			// Model fallback rebuilds the request, but does not consume new input.
+			preparation.compactChecked = false
+			continue
+		}
+		if outcome.action == stepContinue {
+			preparation = stepPreparation{}
+			continue
+		}
+		if outcome.action == stepWait && a.children.childState == nil {
+			// runStep has released every frozen lease before the parent waits.
+			reason, err := a.waitAgentEvent(turnCtx)
+			if err != nil {
+				if turnCtx.Err() == nil || !errors.Is(err, turnCtx.Err()) {
+					turnErr = err
+				}
+				return
+			}
+			if reason != "no_pending_work" {
+				preparation = stepPreparation{}
+				continue
+			}
+		}
+		return
+	}
+}
+
+type turnStopError struct {
+	status protocol.TurnOutcomeStatus
+	reason string
+}
+
+func (e *turnStopError) Error() string { return e.reason }
+
+// settleTurnLocked records the terminal outcome while the turn still owns the
+// lifecycle lock. This is deliberately done before publishState and TurnDone:
+// a watcher must never observe Busy=false with a running LastTurn, and an old
+// terminal event must not be interpreted as belonging to a newly admitted turn.
+// The caller must hold a.mu.
+func (a *Agent) settleTurnLocked(turnID protocol.TurnID, saveErr error) {
+	if a.lifecycle.lastTurn == nil || a.lifecycle.lastTurn.TurnID != turnID {
+		a.lifecycle.lastTurn = &protocol.TurnOutcome{TurnID: turnID, Status: protocol.TurnRunning}
+	}
+	outcome := a.lifecycle.lastTurn
+	switch {
+	case saveErr != nil:
+		outcome.Status = protocol.TurnFailed
+		outcome.Error = "session persistence failed: " + saveErr.Error()
+	case a.services.persistenceErr != nil:
+		outcome.Status = protocol.TurnFailed
+		outcome.Error = "session persistence failed: " + a.services.persistenceErr.Error()
+	case outcome.Status == protocol.TurnFailed || outcome.Status == protocol.TurnLimited || outcome.Status == protocol.TurnBlocked:
+		// Preserve the provider/tool error already observed for this turn.
+	case outcome.Status == protocol.TurnCancelled || a.turn.interruptFlag || a.lifecycle.closing || a.lifecycle.closed || a.turn.turnCtx != nil && a.turn.turnCtx.Err() != nil:
+		outcome.Status = protocol.TurnCancelled
+		outcome.Error = ""
+	default:
+		outcome.Status = protocol.TurnSucceeded
+		outcome.Error = ""
+	}
+}
+
+// handleStreamError classifies a provider-stream failure and resolves it. It
+// returns true when the caller should retry the step against the fallback model
+// (the primary client failed once and the fallback budget for this turn is
+// unused); false ends the turn, having emitted the
+// appropriate error/interruption signal.
+func (a *Agent) handleStreamError(streamErr error, allowFallback bool) bool {
+	if errors.Is(streamErr, errGoalStopped) {
+		a.reportStoppedGoal()
+		return false
+	}
+	if isRequestJournalFailure(streamErr) {
+		a.emit(protocol.EventView{Kind: protocol.EventError, Text: "request journal error: " + streamErr.Error()})
+		return false
+	}
+	if a.interrupted() {
+		a.postTurnNote(turnNoteRecorded{interrupted: true})
+		a.emitStatus("stream interrupted")
+		return false
+	}
+	// Retry once with the fallback binding. The next step captures its model
+	// and client together for request construction.
+	if allowFallback {
+		if model := a.requestFallback(); model != "" {
+			a.emitStatus("primary model failed (%v) — falling back to %s", streamErr, model)
+			return true
+		}
+	}
+	a.emit(protocol.EventView{Kind: protocol.EventError, Text: "LLM error: " + streamErr.Error()})
+	return false
+}
+
+// turnFinished settles worker-owned goal work, then transfers the
+// terminal boundary to the owner without depending on the execution context.
+func (a *Agent) turnFinished() {
+	request := turnCleanupRequested{result: make(chan turnCleanupResult, 1)}
+	a.ensureRun()
+	a.owner.control <- request
+	result := <-request.result
+	// The worker releases its reservation only after reliable terminal handoff.
+	a.owner.control <- turnCompleted{sequence: result.sequence, saveErr: result.err}
+}
+
+// completeTurn is called only by the command owner. Busy remains reserved
+// until this handler publishes the terminal boundary and claims the next input.
+func (a *Agent) completeTurn(completion turnCompleted) {
+	a.mu.Lock()
+	if completion.sequence != a.sequences.turnSeq || !a.turn.busy {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	completedTurnSeq, saveErr := completion.sequence, completion.saveErr
+	turnID := protocol.TurnID(fmt.Sprintf("%d", completedTurnSeq))
+	// Keep the owner in a terminal hand-off state while LastTurn, phase, and
+	// the explicit terminal event are made consistent. New Submit calls see
+	// settling and are durably queued instead of racing this event.
+	a.mu.Lock()
+	a.lifecycle.settling = true
+	a.turn.busy = false
+	if a.lifecycle.closing || a.lifecycle.closed {
+		a.lifecycle.phase = protocol.PhaseStopping
+	} else {
+		a.lifecycle.phase = protocol.PhaseIdle
+	}
+	a.settleTurnLocked(turnID, saveErr)
+	a.mu.Unlock()
+	if saveErr != nil {
+		a.emit(protocol.EventView{Kind: protocol.EventError, TurnID: turnID, Text: "session persistence failed: " + saveErr.Error()})
+	}
+	// If a queued input was present at the terminal boundary, publishTerminal
+	// keeps busy=true as a reservation and returns true. If none was present,
+	// it has already made the session idle and published the complete boundary;
+	// the old turn must not write state again after a new command is admitted.
+	if !a.publishTerminal(turnID) {
+		return
+	}
+
+	a.launchQueuedTurn(completedTurnSeq)
+}
+
+// idleAfterTurn resets the owner to a non-busy terminal phase under the lock.
+func (a *Agent) idleAfterTurn() {
+	a.mu.Lock()
+	a.turn.busy = false
+	a.lifecycle.settling = false
+	if a.lifecycle.closing || a.lifecycle.closed {
+		a.lifecycle.phase = protocol.PhaseStopping
+	} else {
+		a.lifecycle.phase = protocol.PhaseIdle
+	}
+	a.mu.Unlock()
+}
+
+// launchQueuedTurn claims the oldest queued input and starts it as the next
+// turn under the owner lock. The caller must already hold the busy reservation
+// (from publishTerminal or a compaction reservation) so a competing turn cannot
+// start. When no input is available, or cancellation/persistence stalls it, the
+// session is left idle and false is returned.
+func (a *Agent) launchQueuedTurn(completedTurnSeq uint64) bool {
+	nextTurnID := fmt.Sprintf("turn-%d", completedTurnSeq+1)
+	next, ok, err := a.claimPendingInput(nextTurnID, "", true)
+	if err != nil {
+		a.markPersistenceFailure(err)
+		a.idleAfterTurn()
+		a.emit(protocol.EventView{Kind: protocol.EventError, Text: "queued input delivery failed: " + err.Error()})
+		a.publishState()
+		return false
+	}
+	if !ok {
+		if a.launchGoalTurn() {
+			return true
+		}
+		a.idleAfterTurn()
+		a.publishState()
+		return false
+	}
+	a.mu.Lock()
+	if a.lifecycle.closing || a.lifecycle.closed || a.turn.interruptFlag || a.services.persistenceErr != nil {
+		// The durable delivery is retained in history, but cancellation wins
+		// over starting another provider request. The input is not re-queued.
+		a.turn.busy = false
+		a.lifecycle.settling = false
+		if !a.lifecycle.closing && !a.lifecycle.closed {
+			a.lifecycle.phase = protocol.PhaseIdle
+		}
+		a.mu.Unlock()
+		a.publishState()
+		return false
+	}
+	a.beginTurnLocked("", next.Text)
+	a.mu.Unlock()
+	a.publishState()
+	go a.runTurn(next)
+	return true
 }

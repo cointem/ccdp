@@ -2,13 +2,18 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	"ccdp/internal/config"
 	"ccdp/internal/protocol"
+	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
 	"ccdp/internal/supervision"
+	"ccdp/internal/tools"
 )
 
 func (s *SessionSupervisor) execute(r *managedRun, ctx context.Context, text string, initial *archive.Snapshot) {
@@ -201,4 +206,164 @@ func (b childRunBoundary) FinishIfIdle(ctx context.Context, prior protocol.TurnI
 		b.run.fact.Child.Run.Status = "settling"
 	}
 	return view, done, nil
+}
+
+func (s *SessionSupervisor) deliver(r *managedRun) {
+	// Recovery retries use this same path. A saved outbox can precede the
+	// final cleanup hooks, so it alone is not a readiness signal.
+	select {
+	case <-r.done:
+	default:
+		return
+	}
+	r.mu.Lock()
+	fact := r.fact
+	r.mu.Unlock()
+	if fact.Delivered || !fact.UsageAccounted || fact.Child.Run.Active() || fact.Child.Run.WaitPolicy != "notify" {
+		return
+	}
+	closed := r.parent.childParentClosed()
+	if closed {
+		return
+	}
+	// Cancellation stops execution, but the completed child's outcome still
+	// belongs in the parent's inbox. InputMessage never starts another turn.
+	cursor := agentReadCursor{Agent: fact.Child.SessionID, View: "result", Run: fact.Child.Run.ID}
+	page := protocol.AgentReadPage{AgentID: fact.Child.SessionID, View: "result", Outcome: fact.Child.Run.Status}
+	body := fact.Child.Run.Output
+	if fact.Child.Run.Error != "" {
+		body += "\nError: " + fact.Child.Run.Error
+	}
+	budget := r.parent.childResultBudget()
+	if budget <= 0 {
+		budget = tools.DefaultOutputLimit
+	}
+	encoded, err := encodeAgentTextPage(page, cursor, body, false, budget)
+	if err != nil {
+		r.parent.markPersistenceFailure(err)
+		return
+	}
+	if err = json.Unmarshal([]byte(encoded), &page); err != nil {
+		r.parent.markPersistenceFailure(err)
+		return
+	}
+	text := protocol.EncodeCollaboration(protocol.CollaborationMessage{Kind: "final_result", AgentID: fact.Child.SessionID, Name: fact.Child.Name, Text: page.Text, Outcome: fact.Child.Run.Status, Cursor: page.NextCursor})
+	cmd := protocol.NewSubmitInput(protocol.CommandID(fact.DeliveryID), fact.Child.ParentSessionID, protocol.InputID(fact.DeliveryID), text, protocol.InputMessage)
+	receipt, err := r.parent.AdmitMessage(cmd)
+	if err == nil && !receipt.Rejected() {
+		r.mu.Lock()
+		r.fact.Delivered = true
+		reply := enqueueRunRecordLocked(r, "delivered")
+		r.mu.Unlock()
+		err = r.parent.waitChildRecord(reply)
+		if err != nil {
+			r.mu.Lock()
+			r.fact.Delivered = false
+			r.mu.Unlock()
+		}
+		s.publishChildOutcome(r)
+	}
+}
+
+// Reconcile the child's durable outbox with the parent's catalog. This is a
+// read-only pass: constructing an observer never wakes a model or runs a tool.
+func (s *SessionSupervisor) readChildOutboxes() {
+	ctx := s.root.rootContext()
+	for _, r := range s.directory.Runs() {
+		if err := ctx.Err(); err != nil {
+			s.recoveryErr = err
+			return
+		}
+		if r.fact.UsageAccounted {
+			continue
+		}
+		// An uncompleted run is reported as uncertain, never restarted. A
+		// discovered terminal child outbox below replaces this synthetic result.
+		if r.fact.Child.Run.Status == "unknown" {
+			r.fact.DeliveryID = "child-result-" + string(r.fact.Child.Run.ID)
+		}
+		records := r.memory
+		if records == nil {
+			var err error
+			records, _, _, err = s.readRecordedSessionRecords(ctx, r.fact.Child.SessionID)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					r.fact.Child.Run.Error = fmt.Sprintf("child history unavailable: %v", err)
+					r.err = err
+				}
+				continue
+			} // a queued child may never have been constructed
+		}
+		found := false
+		for _, record := range records {
+			fact, ok := record.Event.(*session.ChildRunRecorded)
+			if ok && fact.Child.Run.ID == r.fact.Child.Run.ID && fact.Child.SessionID == r.fact.Child.SessionID && fact.Child.ParentSessionID == r.fact.Child.ParentSessionID && !fact.Child.Run.Active() {
+				pending := r.fact.PendingMessages
+				r.fact = *fact
+				r.fact.PendingMessages = pending
+				found = true
+			}
+		}
+		if !found {
+			if snapshot, err := archive.FromRecords(records, string(r.fact.Child.SessionID)); err == nil {
+				u, err := usageFromSession(snapshot.Usage)
+				if err != nil {
+					continue
+				}
+				b := r.fact.UsageBaseline
+				r.fact.Child.Run.Usage = protocol.UsageSnapshot{InputTokens: max(0, u.InputTokens-b.InputTokens), OutputTokens: max(0, u.OutputTokens-b.OutputTokens), CachedTokens: max(0, u.CachedTokens-b.CachedTokens), TurnCount: max(0, u.TurnCount-b.TurnCount)}
+			}
+		}
+	}
+}
+
+// Execution startup, not observation, owns recovery delivery. Every retry
+// uses the original DeliveryID; parent command admission persists deduplication.
+func (s *SessionSupervisor) startRecovery() {
+	s.recoverOnce.Do(func() {
+		if !s.directory.StartBackground() {
+			return
+		}
+		go func() {
+			defer s.directory.BackgroundDone()
+			s.cleanupMergedWorkspaces()
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				runs := make([]*managedRun, 0, len(s.directory.Runs()))
+				for _, r := range s.directory.Runs() {
+					runs = append(runs, r)
+				}
+				for _, r := range runs {
+					if s.root.rootContext().Err() != nil {
+						return
+					}
+					select {
+					case <-r.done:
+					default:
+						continue
+					}
+					r.mu.Lock()
+					if r.fact.DeliveryID != "" && !r.fact.UsageAccounted {
+						reply := enqueueRunOutcomeLocked(r)
+						r.mu.Unlock()
+						err := r.parent.waitChildRecord(reply)
+						r.mu.Lock()
+						if err != nil {
+							r.err = err
+						} else {
+							r.fact.UsageAccounted = true
+						}
+					}
+					r.mu.Unlock()
+					s.deliver(r)
+				}
+				select {
+				case <-s.root.rootContext().Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	})
 }

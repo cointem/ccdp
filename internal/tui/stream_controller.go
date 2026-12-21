@@ -1,9 +1,13 @@
 package tui
 
 import (
-	"github.com/rivo/uniseg"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"ccdp/internal/protocol"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/rivo/uniseg"
 )
 
 // StreamController plans a stable source prefix. It has no terminal effects;
@@ -125,4 +129,59 @@ func streamChunkReady(text string, offset int) bool {
 	}
 	delta := text[offset:]
 	return len(delta) >= inlinePrefixBytes || strings.Count(delta, "\n") >= inlinePrefixLines
+}
+
+// transcriptState owns the state of its component within a session.
+type transcriptState struct {
+	CellStore
+	// inline owns only terminal presentation state. Runtime history remains in
+	// confirmedItems/reports; the ordinary-screen renderer prints completed
+	// units through tea.Println and keeps active output bounded in the frame.
+	inline     historyLedger
+	inlineMode bool
+	// nativeHistoryResetPending is armed when the runtime replaced the
+	// conversation projection (for example /clear). Rows already handed to the
+	// terminal's native scrollback belong to the discarded conversation, so the
+	// next update must erase that scrollback before rendering the new baseline.
+	nativeHistoryResetPending bool
+	transcriptScroll          ScrollState
+	streaming                 bool // an assistant message is being streamed
+	turnDone                  bool // the latest turn reached a terminal event/snapshot
+	turnFailed                bool // latest turn ended with an error/cancellation
+	interruptRequested        bool
+	busy                      bool
+	activity                  Activity
+	pendingInputs             []protocol.InputView
+}
+
+type reconnectMsg struct {
+	sessionID  string
+	generation uint64
+}
+
+// Retries only reattach observation. Submitted commands are never replayed by
+// connection recovery; their IDs and receipts remain owned by the protocol.
+func (m *Model) scheduleReconnect() tea.Cmd {
+	m.watchDisconnected = true
+	if m.snapshot.Phase == protocol.PhaseClosed || m.snapshot.Closing || m.watchRetry >= 5 {
+		m.pushStatus("connection closed · /reconnect · draft preserved")
+		return nil
+	}
+	m.watchRetry++
+	delay := time.Second * time.Duration(1<<uint(m.watchRetry-1))
+	sid, generation := m.sessionID, m.watchGeneration
+	return tea.Tick(delay, func(time.Time) tea.Msg {
+		return reconnectMsg{sessionID: sid, generation: generation}
+	})
+}
+
+func (m *Model) reconnect() tea.Cmd {
+	if m.subscription != nil {
+		_ = m.subscription.Close()
+		m.subscription = nil
+	}
+	m.watchGeneration++
+	m.watchRetry = 0
+	m.watchDisconnected = true
+	return m.openWatchCmd()
 }

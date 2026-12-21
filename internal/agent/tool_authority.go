@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"ccdp/internal/execution"
 	"ccdp/internal/hooks"
 	"ccdp/internal/jsonvalue"
+	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/plugin"
@@ -226,3 +228,111 @@ func (c *toolAuthority) accessDenied(key, source string) {
 }
 
 var _ tooling.Authority = (*toolAuthority)(nil)
+
+// toolKind is the sole built-in implementation classification. Names remain
+// labels for user rules; a plugin shadowing Read never inherits its capability.
+func toolKind(tool tools.Tool) permissions.ToolKind {
+	if mcp.IsExaSearch(tool) {
+		return permissions.KindNetwork
+	}
+	switch tool.(type) {
+	case *tools.RunCodeTool:
+		return permissions.KindOrchestration
+	case *tools.ReadTool, *tools.GlobTool, *tools.RgTool, *tools.LSTool,
+		*tools.ReadSkillTool, *tools.CodeNavigateTool, *toolSearchTool, *tools.ReadOutputTool, *readProjectMemoryTool:
+		return permissions.KindRead
+	case *tools.TodoWriteTool, *tools.CreateGoalTool, *tools.GetGoalTool, *tools.UpdateGoalTool,
+		*askUserQuestionTool:
+		return permissions.KindState
+	case *tools.WriteTool, *tools.EditTool, *updateProjectMemoryTool:
+		return permissions.KindWrite
+	case *tools.BashTool:
+		return permissions.KindShell
+	case *tools.ProcessTool:
+		return permissions.KindProcess
+	case *tools.AgentTool:
+		return permissions.KindDelegate
+	case *tools.WebFetchTool:
+		return permissions.KindNetwork
+	default:
+		return permissions.KindUnknown
+	}
+}
+
+func readOnlyImplementation(tool tools.Tool) bool {
+	kind := toolKind(tool)
+	return kind == permissions.KindRead || kind == permissions.KindNetwork
+}
+
+// Process observations and cleanup do not grant authority to a new command.
+// The concrete implementation and its owner-scoped handle still gate access.
+func invocationKind(tool tools.Tool, args map[string]any) permissions.ToolKind {
+	if _, ok := tool.(*tools.ProcessTool); ok {
+		switch tools.StringArg(args, "action", "") {
+		case "read", "wait":
+			return permissions.KindProcessRead
+		case "stop":
+			return permissions.KindProcessStop
+		}
+	}
+	return toolKind(tool)
+}
+
+// These operate on runtime-owned state or already-owned process handles.
+// They remain available when project execution has been quarantined.
+func controlTool(tool tools.Tool, args map[string]any) bool {
+	switch tool.(type) {
+	case *tools.ReadOutputTool, *toolSearchTool:
+		return true
+	}
+	kind := invocationKind(tool, args)
+	return kind == permissions.KindState || kind == permissions.KindProcessRead || kind == permissions.KindProcessStop
+}
+
+// recordStepTools runs on the owner, after the executable lease is frozen. The
+// durable delta and the advertised definitions therefore describe that lease.
+func (a *Agent) recordStepTools(step *stepRuntime) error {
+	definitions := step.tools
+	current := make([]messages.ToolDefinition, 0, len(definitions))
+	for _, tool := range definitions {
+		current = append(current, messages.ToolDefinition{Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters})
+	}
+	previous, known := messages.CurrentTools(step.history)
+	if child := a.children.childState; known && child != nil && child.allowed != nil {
+		known = catalogWithinScope(step.history, child.allowed)
+	}
+	update := messages.DiffTools(previous, current, known)
+	if update == nil {
+		return nil
+	}
+	message := messages.Message{Role: messages.RoleSystem, InternalSource: "tool_catalog", ToolUpdate: update}
+	if err := a.appendHistoryLockedForStep(fmt.Sprintf("step-%d", step.step), message); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	step.history = messages.Clone(a.historyLocked())
+	a.mu.Unlock()
+	return nil
+}
+
+// Older desktop clients could reopen a delegated session as a root and record
+// its wider catalog. A removal alone would still replay those declarations on
+// incremental transports. Start a new baseline when the current one crosses
+// the child's tool boundary, including tools later removed from that baseline.
+func catalogWithinScope(history []messages.Message, allowed map[string]bool) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		m := history[i]
+		if m.Role != messages.RoleSystem || m.ToolUpdate == nil {
+			continue
+		}
+		for _, def := range m.ToolUpdate.Added {
+			if !allowed[def.Name] {
+				return false
+			}
+		}
+		if m.ToolUpdate.Initial {
+			break
+		}
+	}
+	return true
+}

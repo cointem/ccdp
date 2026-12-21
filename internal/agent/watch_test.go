@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,9 +11,51 @@ import (
 	"time"
 
 	"ccdp/internal/config"
+	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
+	"ccdp/internal/session"
 )
+
+var testWatchStreams sync.Map
+
+// Tests consume the same typed subscription as the clients.
+func watchTestEvents(t *testing.T, a *Agent) <-chan protocol.EventView {
+	t.Helper()
+	if ch, ok := testWatchStreams.Load(a); ok {
+		return ch.(chan protocol.EventView)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sub, err := a.Watch(ctx, protocol.Cursor{})
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	ch := make(chan protocol.EventView, 4096)
+	testWatchStreams.Store(a, ch)
+	t.Cleanup(func() { cancel(); _ = sub.Close(); testWatchStreams.Delete(a) })
+	go func() {
+		defer close(ch)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case update, ok := <-sub.Updates():
+				if !ok {
+					return
+				}
+				if update.Event != nil {
+					select {
+					case ch <- *update.Event:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}
+	}()
+	return ch
+}
 
 func TestM1WatchInitialSnapshotIsAtomicWithStateUpdate(t *testing.T) {
 	ag := newRuntimeAgent(t)
@@ -382,5 +425,268 @@ func TestOwnerPublicationInboxOverflowRequiresResync(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("overflow did not terminate old observation")
 		}
+	}
+}
+
+func TestSnapshotReadsPublishedStateWithoutOwnerLock(t *testing.T) {
+	a := newRuntimeAgent(t)
+	if err := a.appendHistory(messages.Message{Role: messages.RoleAssistant, Content: "published", ToolCalls: []messages.ToolCall{{ID: "call", Name: "Read", Arguments: map[string]any{}}}}); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	done := make(chan protocol.SessionView, 1)
+	go func() { view, _ := a.Snapshot(context.Background()); done <- view }()
+	var first protocol.SessionView
+	select {
+	case first = <-done:
+	case <-time.After(time.Second):
+		a.mu.Unlock()
+		t.Fatal("Snapshot waited for owner lock")
+	}
+	a.mu.Unlock()
+	if len(first.History) != 1 || first.History[0].Content != "published" {
+		t.Fatal("acknowledgment preceded snapshot publication")
+	}
+	first.History[0].Content = "changed"
+	first.History[0].ToolCalls[0].Name = "changed"
+	first.Catalog.Tools[0].Schema[0] = '!'
+	second, err := a.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.History[0].Content != "published" || second.History[0].ToolCalls[0].Name != "Read" || second.Catalog.Tools[0].Schema[0] == '!' {
+		t.Fatal("reader changed published state")
+	}
+}
+
+// Pause after the Store has committed but before the Writer has acknowledged
+// it. Readers must retain the previous complete view and cancellation must not
+// be coupled to the journal mutex through a stream producer's runtime lock.
+func TestBlockedCommitKeepsSnapshotAndCloseResponsive(t *testing.T) {
+	a := newRuntimeAgent(t)
+	if err := a.appendHistory(messages.Message{Role: messages.RoleAssistant, Content: "confirmed"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := a.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	b := journalBackend(t, a.persistenceHandle())
+	b.mu.Lock()
+	b.store = &admissionBoundaryStore{Store: b.store, afterCommit: func(kind session.EventType) {
+		if kind == session.EventTypeAssistantCommitted {
+			close(entered)
+			<-release
+		}
+	}}
+	b.mu.Unlock()
+	completed := make(chan error, 1)
+	go func() {
+		completed <- a.appendHistory(messages.Message{Role: messages.RoleAssistant, Content: "awaiting acknowledgment"})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("commit did not reach publication barrier")
+	}
+	view, err := a.Snapshot(context.Background())
+	if err != nil || view.Revision != before.Revision || len(view.History) != 1 || view.History[0].Content != "confirmed" {
+		t.Fatalf("reader observed a partially installed commit: %+v, %v", view, err)
+	}
+	previewDone := make(chan struct{})
+	go func() {
+		a.emitStatus("progress during commit")
+		close(previewDone)
+	}()
+	select {
+	case <-previewDone:
+	case <-time.After(time.Second):
+		t.Fatal("event publication waited on the journal while holding the runtime lock")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- a.CloseContext(context.Background()) }()
+	select {
+	case <-a.Context().Done():
+	case <-time.After(time.Second):
+		t.Fatal("Close could not cancel execution while commit was blocked")
+	}
+	select {
+	case <-closed:
+		t.Fatal("Close released resources before the admitted commit settled")
+	default:
+	}
+	once.Do(func() { close(release) })
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not drain the settled commit")
+	}
+	after, err := a.Snapshot(context.Background())
+	if err != nil || len(after.History) != 2 || after.Revision.LogSeq <= before.Revision.LogSeq || after.Phase != protocol.PhaseClosed {
+		t.Fatalf("final snapshot lost committed history: %+v, %v", after, err)
+	}
+}
+
+func TestStopCancelsCapturedTurnWhileCommitIsBlocked(t *testing.T) {
+	a := newRuntimeAgent(t)
+	turn, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.mu.Lock()
+	a.turn.turnCtx, a.turn.turnCancel = turn, cancel
+	a.mu.Unlock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	backend := journalBackend(t, a.persistenceHandle())
+	backend.mu.Lock()
+	backend.store = &admissionBoundaryStore{Store: backend.store, afterCommit: func(kind session.EventType) {
+		if kind == session.EventTypeAssistantCommitted {
+			close(entered)
+			<-release
+		}
+	}}
+	backend.mu.Unlock()
+	appendDone := make(chan error, 1)
+	go func() {
+		appendDone <- a.appendHistory(messages.Message{Role: messages.RoleAssistant, Content: "commit in progress"})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("commit did not block")
+	}
+	stopDone := make(chan error, 1)
+	go func() {
+		receipt, err := a.Submit(context.Background(), protocol.Command{ID: "blocked-stop", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandStop})
+		if err == nil && receipt.Rejected() {
+			err = receipt.Error
+		}
+		stopDone <- err
+	}()
+	select {
+	case <-turn.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Stop waited for fsync before cancelling execution")
+	}
+	once.Do(func() { close(release) })
+	if err := <-appendDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop receipt was lost after commit")
+	}
+}
+
+func TestOrdinaryStateOmitsHistoryAndUnchangedCatalog(t *testing.T) {
+	a := newRuntimeAgent(t)
+	defer a.Close()
+	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "keep this in full snapshots"}); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := a.Watch(context.Background(), protocol.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	initial := <-sub.Updates()
+	if initial.Snapshot == nil || len(initial.Snapshot.History) != 1 || len(initial.Snapshot.Catalog.Tools) == 0 {
+		t.Fatalf("incomplete initial snapshot: %+v", initial)
+	}
+	a.publishState()
+	first := <-sub.Updates()
+	if first.State == nil || first.Snapshot != nil || first.State.HistoryLength != 1 {
+		t.Fatalf("ordinary state is not lightweight: %+v", first)
+	}
+	a.publishState()
+	second := <-sub.Updates()
+	if second.State == nil || second.Snapshot != nil || second.Catalog != nil {
+		t.Fatalf("unchanged state resent static data: %+v", second)
+	}
+	a.mu.Lock()
+	a.sequences.settingsRev++
+	a.mu.Unlock()
+	a.publishState()
+	changed := <-sub.Updates()
+	if changed.Catalog == nil {
+		t.Fatal("settings/catalog changes must replace the catalog explicitly")
+	}
+}
+
+func TestHistoryTokenCacheTracksAppendRewriteAndBaseline(t *testing.T) {
+	a := &Agent{}
+	first := messages.Message{Role: messages.RoleUser, Content: strings.Repeat("hello ", 40)}
+	second := messages.Message{Role: messages.RoleAssistant, Content: "result"}
+	a.conversation.durable.History = make([]messages.Message, 0, 4)
+	a.conversation.durable.History = append(a.conversation.durable.History, first)
+	want := estimateMessageTokens(first)
+	if got := a.contextUsedTokensLocked(); got != want {
+		t.Fatalf("first=%d want=%d", got, want)
+	}
+	a.conversation.durable.History = append(a.conversation.durable.History, second)
+	want += estimateMessageTokens(second)
+	if got := a.contextUsedTokensLocked(); got != want {
+		t.Fatalf("append=%d want=%d", got, want)
+	}
+	a.turnMemory.tokenBaseline.promptTokens = 500
+	a.turnMemory.tokenBaseline.historyLen = 1
+	if got := a.contextUsedTokensLocked(); got != 500+estimateMessageTokens(second) {
+		t.Fatalf("baseline=%d", got)
+	}
+	a.conversation.durable.History = []messages.Message{{Role: messages.RoleUser, Content: "replacement"}}
+	a.turnMemory.tokenBaseline.promptTokens = 0
+	if got := a.contextUsedTokensLocked(); got != estimateMessageTokens(a.conversation.durable.History[0]) {
+		t.Fatalf("rewrite=%d", got)
+	}
+	a.conversation.durable.History = nil
+	if got := a.contextUsedTokensLocked(); got != 0 {
+		t.Fatalf("clear=%d", got)
+	}
+}
+
+func BenchmarkOrdinaryStatePublication(b *testing.B) {
+	for _, count := range []int{100, 10000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			cfg := config.Default()
+			cfg.Workspace = b.TempDir()
+			cfg.NoSessionPersistence = true
+			cfg.EnableProjectMemory = false
+			a, err := testNewWithOptions(b, &cfg, Options{EffectiveConfigFrozen: true})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer a.Close()
+			text := strings.Repeat("history payload ", 200)
+			a.mu.Lock()
+			for i := 0; i < count; i++ {
+				a.conversation.durable.History = append(a.conversation.durable.History, messages.Message{ID: fmt.Sprint(i), Role: messages.RoleAssistant, Content: text})
+			}
+			a.mu.Unlock()
+			// Construction has not started Run, so this benchmark owns the
+			// publication path synchronously. Count snapshot construction and
+			// Hub delivery, not just the worker's coalesced wakeup enqueue.
+			a.publishState()
+			a.drainViews() // warm token estimate and static catalog
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				a.publishState()
+				a.drainViews()
+			}
+			b.StopTimer()
+		})
 	}
 }

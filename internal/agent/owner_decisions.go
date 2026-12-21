@@ -10,6 +10,7 @@ import (
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
+	"ccdp/internal/supervision"
 )
 
 type decisionKind uint8
@@ -230,4 +231,232 @@ func (a *Agent) cancelDecision(request *decisionRequest) {
 		a.emitStatus("approval skipped (interrupted)")
 	}
 	a.finishPendingDecision(request.kind, result)
+}
+
+type goalTransition uint8
+
+const (
+	goalApplyPending goalTransition = iota
+	goalRecordResponse
+	goalAdmitAttempt
+	goalCreate
+	goalUpdate
+	goalPause
+	goalCancelWork
+)
+
+type goalTransitionRequested struct {
+	transition       goalTransition
+	id, text, status string
+	toolCalls        int
+	budget           *int64
+	result           chan goalTransitionResult
+}
+
+func (goalTransitionRequested) ownerControlMessage() {}
+
+type goalTransitionResult struct {
+	goal     *protocol.Goal
+	admitted bool
+	err      error
+}
+
+func (a *Agent) requestGoalTransition(request goalTransitionRequested) goalTransitionResult {
+	request.result = make(chan goalTransitionResult, 1)
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return goalTransitionResult{err: session.ErrClosed}
+	}
+	select {
+	case result := <-request.result:
+		return result
+	case <-a.owner.done:
+		return goalTransitionResult{err: session.ErrClosed}
+	}
+}
+func (a *Agent) applyGoalTransition(request goalTransitionRequested) (result goalTransitionResult) {
+	switch request.transition {
+	case goalApplyPending:
+		result.err = a.applyPendingGoalEditOwned()
+	case goalRecordResponse:
+		a.recordGoalResponseOwned(request.text, request.toolCalls)
+	case goalAdmitAttempt:
+		result.admitted = a.admitGoalAttemptOwned(request.id)
+	case goalCreate:
+		result.goal, result.err = (goalToolControl{agent: a}).createGoalOwned(request.text, request.budget)
+	case goalUpdate:
+		result.goal, result.err = (goalToolControl{agent: a, goalID: request.id}).updateGoalOwned(request.status, request.text)
+	case goalPause:
+		a.pauseGoal(request.text)
+	case goalCancelWork:
+		a.cancelWork(request.text)
+	}
+	return result
+}
+func (a *Agent) applyPendingGoalEdit() error {
+	return a.requestGoalTransition(goalTransitionRequested{transition: goalApplyPending}).err
+}
+func (a *Agent) recordGoalResponse(text string, toolCalls int) {
+	a.requestGoalTransition(goalTransitionRequested{transition: goalRecordResponse, text: text, toolCalls: toolCalls})
+}
+func (a *Agent) admitGoalAttempt(id string) bool {
+	return a.requestGoalTransition(goalTransitionRequested{transition: goalAdmitAttempt, id: id}).admitted
+}
+func (a *Agent) pauseGoalFromWorker(reason string) {
+	a.requestGoalTransition(goalTransitionRequested{transition: goalPause, text: reason})
+}
+func (a *Agent) cancelWorkFromWorker(reason string) {
+	a.requestGoalTransition(goalTransitionRequested{transition: goalCancelWork, text: reason})
+}
+func (c goalToolControl) CreateGoal(objective string, budget *int64) (*protocol.Goal, error) {
+	if budget != nil {
+		value := *budget
+		budget = &value
+	}
+	result := c.agent.requestGoalTransition(goalTransitionRequested{transition: goalCreate, text: objective, budget: budget})
+	return result.goal, result.err
+}
+func (c goalToolControl) UpdateGoal(status, reason string) (*protocol.Goal, error) {
+	result := c.agent.requestGoalTransition(goalTransitionRequested{transition: goalUpdate, id: c.goalID, status: status, text: reason})
+	return result.goal, result.err
+}
+
+type goalAttemptCompleted struct {
+	manifest session.RequestManifest
+	attempt  session.Attempt
+	result   chan error
+}
+
+func (goalAttemptCompleted) ownerControlMessage() {}
+func (a *Agent) settleGoalAttempt(manifest session.RequestManifest, attempt session.Attempt) error {
+	request := goalAttemptCompleted{manifest: manifest, attempt: attempt, result: make(chan error, 1)}
+
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+
+type sharedAttemptCompleted struct {
+	attempt session.Attempt
+	result  chan error
+}
+
+func (sharedAttemptCompleted) ownerControlMessage() {}
+func (a *Agent) settleSharedAttempt(attempt session.Attempt) error {
+	a.ensureRun()
+	request := sharedAttemptCompleted{attempt: attempt, result: make(chan error, 1)}
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+
+type childRecordRequest struct {
+	record supervision.RunRecord
+	result chan error
+}
+
+// Enqueue is nonblocking with respect to the owner and its journal. Sources
+// serialize their captures under the run lock; the owner drains this FIFO even
+// after execution cancellation, before its shutdown barriers are released.
+func (a *Agent) enqueueChildRecord(record supervision.RunRecord) <-chan error {
+	result := make(chan error, 1)
+	frozen, err := record.Freeze()
+	if err != nil {
+		result <- err
+		return result
+	}
+
+	a.ensureRun()
+	a.mu.Lock()
+	select {
+	case <-a.owner.done:
+		a.mu.Unlock()
+		result <- session.ErrClosed
+		return result
+	default:
+	}
+	a.owner.childRecords = append(a.owner.childRecords, childRecordRequest{record: frozen, result: result})
+	select {
+	case a.owner.control <- completionsReady{}:
+	default:
+	}
+	a.mu.Unlock()
+	return result
+}
+
+func (a *Agent) drainChildRecords() {
+	a.mu.Lock()
+	pending := a.owner.childRecords
+	a.owner.childRecords = nil
+	a.mu.Unlock()
+	for _, request := range pending {
+		err := a.commitChildRecord(request.record)
+		request.result <- err
+	}
+}
+
+func (a *Agent) waitChildRecord(reply <-chan error) error {
+	select {
+	case err := <-reply:
+		return err
+	case <-a.owner.done:
+		select {
+		case err := <-reply:
+			return err
+		default:
+			return session.ErrClosed
+		}
+	}
+}
+
+func (a *Agent) commitChildRecord(record supervision.RunRecord) error {
+	p := a.persistenceHandle()
+	if p == nil {
+		return errors.New("child: parent persistence unavailable")
+	}
+	accounted := a.owner.childAccounted
+	if accounted == nil {
+		records, err := p.Read(session.Beginning)
+		if err != nil {
+			return err
+		}
+		accounted = make(map[string]bool)
+		for _, row := range records {
+			if fact, ok := row.Event.(*session.ChildRunRecorded); ok && fact.UsageAccounted {
+				accounted[string(fact.Child.Run.ID)] = true
+			}
+		}
+		a.owner.childAccounted = accounted
+	}
+	key := string(record.Fact.Child.Run.ID)
+	if record.Terminal && accounted[key] {
+		return nil
+	}
+	if record.Terminal || accounted[key] {
+		record.Fact.UsageAccounted = true
+	}
+	_, err := p.CommitEvents(record.TransactionID, record.Fact)
+	if err == nil && record.Fact.UsageAccounted {
+		accounted[key] = true
+	}
+	return err
 }

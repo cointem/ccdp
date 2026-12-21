@@ -7,6 +7,7 @@ import (
 	"ccdp/internal/jsonvalue"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
+	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
 	"ccdp/internal/tooling"
 	"ccdp/internal/tools"
@@ -220,4 +221,209 @@ func (a *Agent) projectToolsFromWorker(journal toolJournalContext, calls []messa
 	case <-a.owner.done:
 		return toolProjectionResult{err: session.ErrClosed}
 	}
+}
+
+type sessionCapabilitiesRequested struct {
+	version      capabilityPolicyVersion
+	capabilities []protocol.CapabilityRequest
+	result       chan sessionCapabilitiesResult
+}
+
+func (sessionCapabilitiesRequested) ownerControlMessage() {}
+
+type sessionCapabilitiesResult struct {
+	policy  *sandbox.Sandbox
+	version capabilityPolicyVersion
+	err     error
+}
+
+func (a *Agent) addSessionCapabilities(version capabilityPolicyVersion, requested []protocol.CapabilityRequest) (*sandbox.Sandbox, capabilityPolicyVersion, error) {
+	request := sessionCapabilitiesRequested{version: version, capabilities: append([]protocol.CapabilityRequest(nil), requested...), result: make(chan sessionCapabilitiesResult, 1)}
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return nil, version, session.ErrClosed
+	}
+	select {
+	case result := <-request.result:
+		return result.policy, result.version, result.err
+	case <-a.owner.done:
+		return nil, version, session.ErrClosed
+	}
+}
+
+type guardianSlotRequested struct{ result chan bool }
+
+func (guardianSlotRequested) ownerControlMessage() {}
+func (a *Agent) takeGuardianSlotOwned() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.turnMemory.guardianUses >= 3 {
+		return false
+	}
+	a.turnMemory.guardianUses++
+	return true
+}
+func (a *Agent) takeGuardianSlot() bool {
+	a.ensureRun()
+	request := guardianSlotRequested{result: make(chan bool, 1)}
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return false
+	}
+	select {
+	case admitted := <-request.result:
+		return admitted
+	case <-a.owner.done:
+		return false
+	}
+}
+
+type toolsDiscoveredPrepared struct {
+	version uint64
+	schemas []session.ToolSchema
+	result  chan error
+}
+
+func (toolsDiscoveredPrepared) ownerControlMessage() {}
+func (a *Agent) installDiscoveredTools(request toolsDiscoveredPrepared) error {
+	p := a.persistenceHandle()
+	if p == nil {
+		return session.ErrClosed
+	}
+	if err := p.PersistToolsDiscovered(request.version, request.schemas); err != nil {
+		return a.toolJournalFailure(err)
+	}
+	a.mu.Lock()
+	for _, schema := range request.schemas {
+		a.discovery.discovered[schema.ToolID] = true
+	}
+	a.mu.Unlock()
+	return nil
+}
+func (a *Agent) discoverToolsFromWorker(version uint64, schemas []session.ToolSchema) error {
+	request := toolsDiscoveredPrepared{version: version, schemas: schemas, result: make(chan error, 1)}
+
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+
+type tasksPrepared struct {
+	tasks  []session.Task
+	result chan error
+}
+
+func (tasksPrepared) ownerControlMessage() {}
+func (a *Agent) commitTasks(request tasksPrepared) error {
+	p := a.persistenceHandle()
+	if p == nil {
+		return session.ErrClosed
+	}
+	return a.toolJournalFailure(p.PersistTasks(request.tasks))
+}
+func (a *Agent) saveTasksFromWorker(tasks []session.Task) error {
+	request := tasksPrepared{tasks: tasks, result: make(chan error, 1)}
+
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+
+type hookStartedRequested struct {
+	invocation hookInvocation
+	result     chan error
+}
+
+func (hookStartedRequested) ownerControlMessage() {}
+
+type hookFinishedPrepared struct {
+	invocation hookInvocation
+	fact       session.HookFinished
+	result     chan error
+}
+
+func (hookFinishedPrepared) ownerControlMessage() {}
+
+func (a *Agent) admitHook(invocation hookInvocation) error {
+	if !a.constructionComplete {
+		return a.commitHookStart(invocation)
+	}
+	a.ensureRun()
+	request := hookStartedRequested{invocation: invocation, result: make(chan error, 1)}
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+func (a *Agent) commitHookStart(invocation hookInvocation) error {
+	if err := a.persistenceFailure(); err != nil {
+		return err
+	}
+	p := a.persistenceHandle()
+	if p == nil {
+		return session.ErrClosed
+	}
+	if _, err := p.Commit(session.Batch{TransactionID: messages.StableID("hook-started", invocation), Events: []session.Event{session.HookStarted{HookID: invocation.HookID, EffectID: invocation.EffectID, Stage: invocation.Stage}}}); err != nil {
+		return fmt.Errorf("agent: persist HookStarted: %w", err)
+	}
+	return nil
+}
+func (a *Agent) settleHook(invocation hookInvocation, fact session.HookFinished) error {
+	request := hookFinishedPrepared{invocation: invocation, fact: fact, result: make(chan error, 1)}
+	if !a.constructionComplete {
+		return a.commitHookResult(request)
+	}
+	a.ensureRun()
+	select {
+	case a.owner.control <- request:
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-a.owner.done:
+		return session.ErrClosed
+	}
+}
+func (a *Agent) commitHookResult(request hookFinishedPrepared) error {
+	if err := a.persistenceFailure(); err != nil {
+		return err
+	}
+	p := a.persistenceHandle()
+	if p == nil {
+		return session.ErrClosed
+	}
+	if _, err := p.Commit(session.Batch{TransactionID: messages.StableID("hook-finished", request.invocation), Events: []session.Event{request.fact}}); err != nil {
+		return fmt.Errorf("agent: persist HookFinished: %w", err)
+	}
+	return nil
 }

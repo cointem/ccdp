@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -214,4 +216,118 @@ func (a *Agent) recordPreparedRequest(ctx context.Context, purpose, providerName
 
 func isRequestContextAbort(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (p *sessionPersistence) loadPreparedRequest(requestID string) (archive.PreparedRequest, error) {
+	if p == nil {
+		return archive.PreparedRequest{}, errors.New("agent: nil session persistence")
+	}
+	records, blobs, _, err := p.ReadSnapshot()
+	if err != nil {
+		return archive.PreparedRequest{}, err
+	}
+	prepared, err := archive.PreparedFromRecords(records, blobs, requestID)
+
+	if err == nil && prepared.Manifest.SessionID != "" && p.Identity() != "" && prepared.Manifest.SessionID != p.Identity() {
+		return archive.PreparedRequest{}, fmt.Errorf("%w: prepared request session mismatch", ErrPreparedRequestBlobCorrupt)
+	}
+	return prepared, err
+}
+
+// LoadPreparedRequest loads and verifies a frozen request from a JSONL
+// session directory. Legacy sessions without RequestPrepared/wire facts are
+// reported unavailable rather than being given a fabricated request.
+func LoadPreparedRequest(sessionRoot, sessionID, requestID string) (llm.CompletionRequest, error) {
+	store, err := session.OpenJSONLReadOnly(sessionRoot, sessionID)
+	if err != nil {
+		return llm.CompletionRequest{}, err
+	}
+	defer store.Close()
+	blobs := session.OpenArtifactStoreReadOnly(store.Dir())
+	prepared, err := archive.ReadPreparedRequest(store, blobs, requestID)
+	if err != nil {
+		return llm.CompletionRequest{}, err
+	}
+	if prepared.Manifest.SessionID != "" && prepared.Manifest.SessionID != sessionID {
+		return llm.CompletionRequest{}, fmt.Errorf("%w: prepared request session mismatch", ErrPreparedRequestBlobCorrupt)
+	}
+	return prepared.Request, nil
+}
+
+func (a *Agent) LoadPreparedRequest(requestID string) (llm.CompletionRequest, error) {
+	if a == nil {
+		return llm.CompletionRequest{}, errors.New("agent: nil agent")
+	}
+	p := a.persistenceHandle()
+	if p == nil {
+		return llm.CompletionRequest{}, errors.New("agent: session persistence is unavailable")
+	}
+	prepared, err := p.loadPreparedRequest(requestID)
+	if err != nil {
+		return llm.CompletionRequest{}, err
+	}
+	return prepared.Request, nil
+}
+
+var (
+	requestAuthErrorRE = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*(?:bearer\s+)?|api[_-]?key\s*[:=]\s*|token\s*[:=]\s*)([^\s,;"'}]+)`)
+	requestURLRE       = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+)
+
+func safeAttemptError(err error, secret, endpoint string) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	if secret != "" {
+		s = strings.ReplaceAll(s, secret, "[redacted]")
+	}
+	// Do not persist URL userinfo or query strings from url.Error. Endpoint
+	// itself has already been stripped in the manifest; this handles provider
+	// diagnostics that repeat the original unsanitized URL.
+	s = requestURLRE.ReplaceAllStringFunc(s, func(rawURL string) string {
+		parsed, parseErr := url.Parse(rawURL)
+		if parseErr != nil {
+			return "[redacted-url]"
+		}
+		parsed.User = nil
+		parsed.RawQuery = ""
+		parsed.ForceQuery = false
+		parsed.Fragment = ""
+		return parsed.String()
+	})
+	if endpoint != "" {
+		if parsed, parseErr := url.Parse(endpoint); parseErr == nil {
+			parsed.User = nil
+			parsed.RawQuery = ""
+			parsed.ForceQuery = false
+			parsed.Fragment = ""
+			s = strings.ReplaceAll(s, endpoint, parsed.String())
+		}
+	}
+	s = requestAuthErrorRE.ReplaceAllString(s, `${1}[redacted]`)
+	if len(s) > 4096 {
+		s = s[:4096] + "…"
+	}
+	return s
+}
+
+func sanitizeRequestEndpoint(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("agent: invalid provider endpoint: %w", err)
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	result := strings.TrimSpace(u.String())
+	if strings.ContainsAny(result, "\r\n") {
+		return "", errors.New("agent: provider endpoint contains a newline")
+	}
+	return result, nil
 }

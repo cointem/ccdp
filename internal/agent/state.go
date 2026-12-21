@@ -2,12 +2,17 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
 	"sync"
 	"time"
 
 	"ccdp/internal/config"
 	"ccdp/internal/events"
 	"ccdp/internal/hooks"
+	"ccdp/internal/jsonvalue"
 	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
@@ -15,6 +20,7 @@ import (
 	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
+	"ccdp/internal/session"
 	"ccdp/internal/session/replay"
 	"ccdp/internal/sessionview"
 	"ccdp/internal/skills"
@@ -267,4 +273,178 @@ type approvalAnswer struct {
 type frozenInputAttachments struct {
 	Attachments []messages.ImageAttachment
 	Frozen      bool
+}
+
+// cloneConfig deep-copies mutable maps/slices and intentionally keeps no
+// secret-bearing runtime pointers. It is used for step and model binding
+// snapshots so /reload cannot mutate a request in flight.
+func cloneConfig(src *config.Config) config.Config {
+	if src == nil {
+		return config.Config{}
+	}
+	return src.Clone()
+}
+
+func (a *Agent) configSnapshot() config.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return cloneConfig(a.services.cfg)
+}
+
+func cloneMap(src map[string]any) map[string]any {
+	return jsonvalue.Clone(src)
+}
+
+var _ protocol.SessionClient = (*Agent)(nil)
+
+func usageFromSession(u session.Usage) (protocol.UsageSnapshot, error) {
+	for _, v := range []int64{u.InputTokens, u.OutputTokens, u.CachedTokens, u.TurnCount} {
+		if v < 0 || int64(int(v)) != v {
+			return protocol.UsageSnapshot{}, fmt.Errorf("agent: usage counter %d is outside runtime range", v)
+		}
+	}
+	return protocol.UsageSnapshot{InputTokens: int(u.InputTokens), OutputTokens: int(u.OutputTokens), CachedTokens: int(u.CachedTokens), TurnCount: int(u.TurnCount), Cache: u.Cache}, nil
+}
+
+// addRuntimeUsage uses the same checked reducer as replay. Build a candidate
+// before committing so overflow never lands in the journal or live projection.
+func addRuntimeUsage(total protocol.UsageSnapshot, delta session.Usage, includeCache bool) (protocol.UsageSnapshot, error) {
+	if !includeCache {
+		delta.Cache = protocol.CacheStats{}
+	}
+	next, err := session.AddUsage(session.Usage{
+		InputTokens: int64(total.InputTokens), OutputTokens: int64(total.OutputTokens),
+		CachedTokens: int64(total.CachedTokens), TurnCount: int64(total.TurnCount),
+		TotalTokens: int64(total.InputTokens) + int64(total.OutputTokens), Cache: total.Cache,
+	}, delta)
+	if err != nil {
+		return total, err
+	}
+	if next.InputTokens > math.MaxInt64-next.OutputTokens {
+		return total, fmt.Errorf("agent: total usage counter overflow")
+	}
+	return usageFromSession(next)
+}
+
+type usageAccountTarget interface{ settleSharedAttempt(session.Attempt) error }
+
+func (a *Agent) usageOwner() usageAccountTarget {
+	if a.services.supervisor != nil && a.services.supervisor.root != nil {
+		return a.services.supervisor.root
+	}
+	return a
+}
+
+// Reconcile finished and abandoned prepared requests throughout the tree
+// when opening the session. Unknown outcomes retain their entire
+// frozen reservation as estimated usage.
+func (a *Agent) reconcileDescendantUsage() error {
+	ctx := a.rootContext()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p := a.persistenceHandle()
+	if p == nil {
+		return nil
+	}
+	records, err := p.Read(session.Beginning)
+	if err != nil {
+		return err
+	}
+	entries, err := a.requestAccountingAttempts(a.conversation.sessionID, records, nil)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.recovered {
+			if err := a.accountRecoveredOwnAttempt(entry); err != nil {
+				return err
+			}
+		}
+	}
+	seen := map[string]bool{a.conversation.sessionID: true}
+	var visit func([]session.Record) error
+	visit = func(records []session.Record) error {
+		for _, record := range records {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			child, ok := record.Event.(*session.ChildRunRecorded)
+			if !ok {
+				continue
+			}
+			id := string(child.Child.SessionID)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			rows, _, _, err := a.services.supervisor.readRecordedSessionRecords(ctx, protocol.SessionID(id))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			entries, err := a.requestAccountingAttempts(id, rows, nil)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := a.accountSharedAttempt(entry.attempt); err != nil {
+					return err
+				}
+			}
+			if err := visit(rows); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return visit(records)
+}
+
+// Descendant attempts are copied to the root immediately. Existing attempt
+// identities and UsageChanged projection provide durable idempotence.
+func (a *Agent) accountDescendantAttempt(attempt session.Attempt) error {
+	root := a.usageOwner()
+	if root == a {
+		return nil
+	}
+	return root.settleSharedAttempt(attempt)
+}
+
+func (a *Agent) accountSharedAttempt(attempt session.Attempt) error {
+	p := a.persistenceHandle()
+	if p == nil {
+		return fmt.Errorf("root usage writer unavailable")
+	}
+	if p.SharedUsageAccounted(attempt.SessionID, attempt.AttemptID) {
+		return nil
+	}
+	a.mu.Lock()
+	u := a.runtimeUsageLocked()
+	a.mu.Unlock()
+	u, err := addRuntimeUsage(u, attempt.Usage, false)
+	if err != nil {
+		return a.poisonRequestJournal(err)
+	}
+	// CacheStats describes this session's own prompt reuse. Aggregate token
+	// counters above include descendants; their cache ratios stay in their views.
+	_, err = p.CommitEvents("shared-attempt-"+attempt.AttemptID, session.UsageChanged{SourceSessionID: attempt.SessionID, SourceAttemptID: attempt.AttemptID, Usage: session.Usage{
+		InputTokens: int64(u.InputTokens), OutputTokens: int64(u.OutputTokens), CachedTokens: int64(u.CachedTokens), Cache: u.Cache,
+		TotalTokens: int64(u.InputTokens + u.OutputTokens), TurnCount: int64(u.TurnCount),
+	}})
+	if err != nil {
+		return a.poisonRequestJournal(err)
+	}
+	a.mu.Lock()
+	a.mu.Unlock()
+	a.emit(protocol.EventView{Kind: protocol.EventUsage, Usage: &u})
+	if attempt.UsageEstimated && attempt.Outcome == "unknown" {
+		a.emitStatus("recovered request %s in child %s; token usage estimated conservatively for %d input and %d output tokens", attempt.RequestID, attempt.SessionID, attempt.Usage.InputTokens, attempt.Usage.OutputTokens)
+	}
+	return nil
 }

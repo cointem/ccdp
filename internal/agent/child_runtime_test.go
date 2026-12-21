@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -626,5 +627,142 @@ func TestChildToolGateHardPolicies(t *testing.T) {
 	}
 	if denied, reason := ChildToolGate(task, messages.ToolCall{Name: "Write", Arguments: map[string]any{"file_path": "x"}}, tools.NewWriteTool()); !denied || !strings.Contains(reason, "non-interactive") {
 		t.Fatalf("approval Ask escaped non-interactive gate: denied=%v reason=%q", denied, reason)
+	}
+}
+
+// Test convenience only: launch independent tasks through the production
+// supervisor, then join them in input order to assert concurrency and outcomes.
+type testChildResult struct {
+	Index         int
+	Description   string
+	Role          string
+	Workspace     string
+	WorkspaceMode string
+	SessionID     string
+	RunID         string
+	Output        string
+	Error         string
+}
+
+func runTestChildren(a *Agent, tasks []childTask, callID string) ([]testChildResult, error) {
+	if callID == "" {
+		callID = nextRuntimeID("test-launch")
+	}
+	results := make([]testChildResult, len(tasks))
+	runs := make([]*managedRun, len(tasks))
+	for i, task := range tasks {
+		results[i] = testChildResult{Index: i, Description: task.Description}
+		r, err := a.services.supervisor.launch(a, parentTurnContext(a), task, childPurposeTask, fmt.Sprintf("%s-%d", callID, i))
+		if err != nil {
+			results[i].Error = err.Error()
+			continue
+		}
+		runs[i] = r
+	}
+	for i, r := range runs {
+		if r == nil {
+			continue
+		}
+		<-r.done
+		r.mu.Lock()
+		child := r.fact.Child
+		results[i].SessionID, results[i].RunID = string(child.SessionID), string(child.Run.ID)
+		results[i].Role, results[i].Workspace, results[i].WorkspaceMode = child.Role, child.Workspace, child.WorkspaceMode
+		results[i].Output = child.Run.Output
+		if r.err != nil {
+			results[i].Error = r.err.Error()
+		}
+		r.mu.Unlock()
+	}
+	return results, nil
+}
+
+func runTestChild(a *Agent, description string) (string, error) {
+	rows, err := runTestChildren(a, []childTask{{Description: description}}, "")
+	if err != nil {
+		return "", err
+	}
+	if rows[0].Error != "" {
+		return rows[0].Output, fmt.Errorf("child: %s", rows[0].Error)
+	}
+	return rows[0].Output, nil
+}
+
+// A test-only synchronous tool exercises parent step binding and hooks without
+// retaining a synchronous model-facing delegation API in production.
+type joinChildTestTool struct{ parent *Agent }
+
+func (joinChildTestTool) Name() string { return "JoinChildTest" }
+
+func (joinChildTestTool) Description() string { return "Join one test child" }
+
+func (joinChildTestTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{"description": map[string]any{"type": "string"}}}
+}
+
+func (t joinChildTestTool) Execute(ctx *tools.Context, args map[string]any) (tools.Result, error) {
+	ctx = ctx.WithArgs(args)
+	text, err := func() (string, error) {
+		return runTestChild(t.parent, tools.StringArg(ctx.Args, "description", ""))
+	}()
+	return tools.Result{Text: text}, err
+}
+
+func TestChildToolEligibilityPreservesArgumentScopedTools(t *testing.T) {
+	child := &Agent{children: childRuntimeBindings{childState: &childRuntimeState{
+		purpose:        childPurposeTask,
+		nonInteractive: true,
+		allowed:        map[string]bool{"Write": true},
+		perms: permissions.NewManager(permissions.ModeManual, permissions.Policy{
+			AlwaysAllow: []string{"Write:result.txt"},
+		}),
+	}}}
+	write := tools.NewWriteTool()
+	if denied, reason := childToolEligibility(child, "Write", write); denied {
+		t.Fatalf("argument-scoped tool excluded from catalog: %s", reason)
+	}
+	for _, tc := range []struct {
+		path   string
+		denied bool
+	}{{"result.txt", false}, {"other.txt", true}} {
+		call := messages.ToolCall{Name: "Write", Arguments: map[string]any{"file_path": tc.path, "content": "x"}}
+		denied, reason := ChildToolGate(child, call, write)
+		if denied != tc.denied {
+			t.Fatalf("Write %q: denied=%v, reason=%q", tc.path, denied, reason)
+		}
+		if denied && !strings.Contains(reason, "non-interactive") {
+			t.Fatalf("unexpected denial: %q", reason)
+		}
+	}
+	if denied, _ := childToolEligibility(child, "Read", tools.NewReadTool()); !denied {
+		t.Fatal("tool outside frozen allowlist entered catalog")
+	}
+}
+
+func TestCloneForkHistoryCompleteBoundaries(t *testing.T) {
+	user := messages.Message{Role: messages.RoleUser, Content: "investigate"}
+	call := messages.Message{Role: messages.RoleAssistant, ToolCalls: []messages.ToolCall{{ID: "a", Name: "Read"}, {ID: "b", Name: "Rg"}}}
+	a := messages.Message{Role: messages.RoleTool, ToolCallID: "a", Content: "file evidence"}
+	b := messages.Message{Role: messages.RoleTool, ToolCallID: "b", Content: "search evidence"}
+	pending := messages.Message{Role: messages.RoleAssistant, ToolCalls: []messages.ToolCall{{ID: "spawn", Name: "SpawnAgent"}}}
+	for _, tt := range []struct {
+		name    string
+		history []messages.Message
+		keep    int
+	}{
+		{"complete parallel results in reverse order", []messages.Message{user, call, b, a}, 4},
+		{"complete round before pending spawn", []messages.Message{user, call, b, a, pending}, 4},
+		{"partially completed round", []messages.Message{user, call, a}, 1},
+		{"missing result before another message", []messages.Message{user, call, a, user}, 1},
+		{"unknown result in round", []messages.Message{user, call, a, {Role: messages.RoleTool, ToolCallID: "unknown"}}, 1},
+		{"duplicate result", []messages.Message{user, call, a, a, b}, 1},
+		{"orphan result", []messages.Message{user, a}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cloneForkHistory(tt.history)
+			if !reflect.DeepEqual(got, messages.Clone(tt.history[:tt.keep])) {
+				t.Fatalf("fork history = %+v, want prefix of %d messages", got, tt.keep)
+			}
+		})
 	}
 }

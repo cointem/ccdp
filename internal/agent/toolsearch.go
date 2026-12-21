@@ -1,13 +1,26 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"ccdp/internal/compaction"
+	"ccdp/internal/config"
+	"ccdp/internal/messages"
+	"ccdp/internal/permissions"
+	"ccdp/internal/protocol"
+	"ccdp/internal/sandbox"
+	"ccdp/internal/session"
 	"ccdp/internal/tools"
+	"ccdp/internal/workspace"
 )
 
 // ToolSearch discovers deferred tools by name or keywords (the tool_search /
@@ -211,4 +224,152 @@ func (a *Agent) isDiscovered(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.discovery.discovered[name]
+}
+
+func (a *Agent) semanticNavigate(ctx context.Context, cfg config.Config, sb *sandbox.Sandbox, op, path string, line, character int) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("semantic navigation requires path")
+	}
+	keys := []string{}
+	for key := range cfg.LanguageServers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		server := cfg.LanguageServers[key]
+		matches := false
+		for _, ext := range server.Extensions {
+			if strings.EqualFold(filepath.Ext(path), ext) {
+				matches = true
+			}
+		}
+		if !matches {
+			continue
+		}
+		args := map[string]any{"command": formatExternalCommand(server.Argv), "language_server": key}
+		if e := a.precheckCommand("Bash", args, permissions.KindShell); e != nil {
+			return "", e
+		}
+		if e := a.authorizeCommand(ctx, protocol.CommandID(nextRuntimeID("lsp")), "Bash", args, permissions.KindShell); e != nil {
+			return "", e
+		}
+		locations, e := workspace.LanguageQuery(ctx, cfg.Workspace, path, op, line, character, server, sb)
+		if e != nil {
+			return "", e
+		}
+		b, e := json.Marshal(map[string]any{"source": "lsp", "position_encoding": "utf-16", "locations": locations})
+		return string(b), e
+	}
+	return "", fmt.Errorf("no trusted language server configured for %s; use Rg and Read", filepath.Ext(path))
+}
+
+func renderToolOutput(message messages.Message) string {
+	return compaction.RenderToolOutput(message)
+}
+
+// readOutput grants access only to tool output referenced by this session.
+// Request bodies, images, and another session's blobs are not output IDs.
+func (a *Agent) readOutput(ctx context.Context, outputID string, offset int64, limit int) (protocol.OutputPage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if outputID == "" {
+		return protocol.OutputPage{}, errors.New("output_id is required; use the ID in a tool result")
+	}
+	if offset < 0 {
+		return protocol.OutputPage{}, errors.New("negative output offset")
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.OutputPage{}, err
+	}
+	p := a.persistenceHandle()
+	if p == nil {
+		return protocol.OutputPage{}, session.ErrClosed
+	}
+	ref, blobs, err := p.OutputArtifact(outputID)
+	if err != nil {
+		return protocol.OutputPage{}, err
+	}
+	if offset > ref.Size {
+		return protocol.OutputPage{}, errors.New("offset is outside output")
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.OutputPage{}, err
+	}
+	if blobs == nil {
+		return protocol.OutputPage{}, errors.New("output artifact unavailable")
+	}
+	if limit <= 0 {
+		limit = 16 << 10
+	}
+	limit = min(limit, 64<<10)
+	// One lookahead byte identifies a split final rune; a tiny requested page
+	// must still hold at least one complete UTF-8 character.
+	data, err := blobs.ReadRange(ref, offset, max(limit+1, utf8.UTFMax))
+	if err != nil {
+		return protocol.OutputPage{}, err
+	}
+	page, err := outputPage(string(data), 0, limit)
+	page.Next += offset
+	page.Total = ref.Size
+	page.More = page.Next < ref.Size
+	return page, err
+}
+
+func outputPage(text string, offset int64, limit int) (protocol.OutputPage, error) {
+	if offset < 0 || offset > int64(len(text)) {
+		return protocol.OutputPage{}, errors.New("offset is outside output")
+	}
+	if limit <= 0 {
+		limit = 16 << 10
+	}
+	limit = min(limit, 64<<10)
+	start := int(offset)
+	if start < len(text) && !utf8.RuneStart(text[start]) {
+		return protocol.OutputPage{}, errors.New("offset is not a UTF-8 boundary")
+	}
+	end := min(len(text), start+limit)
+	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	if end == start && start < len(text) {
+		_, size := utf8.DecodeRuneInString(text[start:])
+		end += size
+	}
+	return protocol.OutputPage{Text: text[start:end], Next: int64(end), Total: int64(len(text)), More: end < len(text)}, nil
+}
+
+// Output validation retains the full schema in the registry; model-facing
+// descriptions need only field names and types for accessing result.data.
+func outputShape(schema map[string]any) string {
+	kind, _ := schema["type"].(string)
+	switch kind {
+	case "object":
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			break
+		}
+		fields := make([]string, 0, len(properties))
+		for name, value := range properties {
+			child, ok := value.(map[string]any)
+			if !ok {
+				return encodedShape(schema)
+			}
+			fields = append(fields, name+":"+outputShape(child))
+		}
+		slices.Sort(fields)
+		return "{" + strings.Join(fields, ",") + "}"
+	case "array":
+		if item, ok := schema["items"].(map[string]any); ok {
+			return "[" + outputShape(item) + "]"
+		}
+	case "string", "integer", "number", "boolean", "null":
+		return kind
+	}
+	return encodedShape(schema)
+}
+
+func encodedShape(schema map[string]any) string {
+	data, _ := json.Marshal(schema)
+	return string(data)
 }

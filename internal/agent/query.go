@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
 
 	"ccdp/internal/config"
+	"ccdp/internal/llm"
+	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
+	"ccdp/internal/session"
+	"ccdp/internal/session/archive"
 	"ccdp/internal/skills"
 )
 
@@ -315,4 +320,127 @@ func formatQueryMap(values map[string][]string) string {
 		fmt.Fprintf(&b, "%s: %s\n", key, strings.Join(values[key], ", "))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func maskKey(k string) string {
+	if k == "" {
+		return "(not set)"
+	}
+	if len(k) <= 8 {
+		return "••••"
+	}
+	return k[:4] + "…" + k[len(k)-4:]
+}
+
+func probeWritableDir(path, pattern string) (bool, string) {
+	if strings.TrimSpace(path) == "" {
+		return false, "directory is not configured"
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return false, path + " (does not exist)"
+	}
+	if !st.IsDir() {
+		return false, path + " (not a directory)"
+	}
+	f, err := os.CreateTemp(path, pattern)
+	if err != nil {
+		return false, path
+	}
+	name := f.Name()
+	closeErr := f.Close()
+	removeErr := os.Remove(name)
+	if closeErr != nil || removeErr != nil {
+		return false, path
+	}
+	return true, path
+}
+
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u == nil {
+		return raw
+	}
+	if u.User != nil {
+		u.User = url.User("••••")
+	}
+	if q := u.Query(); len(q) > 0 {
+		for key := range q {
+			upper := strings.ToUpper(key)
+			if strings.Contains(upper, "KEY") || strings.Contains(upper, "TOKEN") || strings.Contains(upper, "SECRET") || strings.Contains(upper, "PASSWORD") {
+				q.Set(key, "••••")
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// History returns a copy of the conversation history.
+func (a *Agent) History() []messages.Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return messages.Clone(a.historyLocked())
+}
+
+// ExportMarkdown uses the same durable execution-log projection as CLI replay.
+func (a *Agent) ExportMarkdown() string {
+	a.mu.Lock()
+	snapshot := &archive.Snapshot{ID: a.conversation.sessionID, Model: a.services.cfg.Model, Workspace: a.services.cfg.Workspace, History: messages.Clone(a.historyLocked())}
+	a.mu.Unlock()
+	if p := a.persistenceHandle(); p != nil {
+		records, err := p.Read(session.Beginning)
+		if err != nil {
+			return archive.Markdown(snapshot) + "\nExecution log unavailable: " + err.Error() + "\n"
+		}
+		snapshot.Records = records
+	}
+	return archive.Markdown(snapshot)
+}
+
+func (a *Agent) applyGeneration(cmd protocol.Command, owned ...bool) protocol.Receipt {
+	if err := protocol.ValidateGeneration(valueOrEmpty(cmd.Generation.ReasoningEffort), valueOrEmpty(cmd.Generation.Verbosity)); err != nil {
+		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, err.Error())
+	}
+	return a.applySettingsCommand(cmd, func(target *session.Settings) error {
+		if cmd.Generation.ReasoningEffort != nil {
+			target.ReasoningEffort = *cmd.Generation.ReasoningEffort
+		}
+		if cmd.Generation.Verbosity != nil {
+			target.Verbosity = *cmd.Generation.Verbosity
+		}
+		target.GenerationOptionsSet = true
+		return nil
+	}, owned...)
+}
+
+func valueOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func isDeepSeekModel(cfg config.Config, model string) bool {
+	endpoint, _ := cfg.EndpointFor(model)
+	parsed, _ := url.Parse(endpoint)
+	return strings.HasPrefix(strings.ToLower(cfg.APIModelFor(model)), "deepseek") || (parsed != nil && strings.EqualFold(parsed.Hostname(), "api.deepseek.com"))
+}
+
+func applyGenerationRequest(cfg config.Config, req *llm.CompletionRequest) {
+	cfg.ReasoningEffort = cfg.ReasoningEffortFor(req.Model)
+	req.ReasoningEffort, req.Verbosity = cfg.ReasoningEffort, cfg.Verbosity
+	req.NativeXHigh = cfg.ReasoningEffort == "xhigh" && cfg.SupportsReasoningEffort(req.Model, "xhigh")
+	if isDeepSeekModel(cfg, req.Model) && cfg.ReasoningEffort != "" {
+		req.Thinking = &llm.ThinkingConfig{Type: "enabled"}
+		if cfg.ReasoningEffort == "none" {
+			req.Thinking.Type = "disabled"
+			req.ReasoningEffort = ""
+		}
+	}
 }

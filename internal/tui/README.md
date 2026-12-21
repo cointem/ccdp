@@ -11,7 +11,7 @@ Go/Bubble Tea; the Codex reference and attribution live in `third_party/codex`.
 | Component | Responsibility |
 | --- | --- |
 | `session_host.go` | Application-wide owner for concrete `agent.Agent` creation, resume, retirement and CLI shutdown. Cached session views share the same host. |
-| `protocol_events.go` / `protocol_snapshot.go` / `protocol_commands.go` | Apply identified cumulative transcript events, authoritative snapshots and command receipts. Raw stream/tool deltas never create a second transcript. |
+| `protocol_events.go` / `protocol_commands.go` | Apply identified cumulative transcript events, authoritative snapshots and command receipts. Raw stream/tool deltas never create a second transcript. |
 | `CellStore` | Original text, typed tool metadata, stable identity, revisions, ordered reports and indexed replacement. The reader uses the same projection. |
 | `historyLedger` | Terminal-independent ordered batch planner. Mutable cells block later commits; explicit `PreviousID` transitions reconcile committed and pending prefixes. |
 | `historyDelivery` | Draft transaction, generation/epoch and batch identity. Publishes only a matching successful write acknowledgment. |

@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 
+	"ccdp/internal/atomicfile"
 	"ccdp/internal/changes"
 	"ccdp/internal/config"
 	"ccdp/internal/execution"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
+	"ccdp/internal/sessionview"
 )
 
 type ReviewFinding struct {
@@ -374,4 +377,118 @@ func (a *Agent) reviewProgress(ctx context.Context, id protocol.CommandID, label
 		return
 	}
 	a.publishReviewItem(id, protocol.TranscriptItem{ID: nextRuntimeID("stage"), Kind: "system", Text: label, Status: "completed"})
+}
+
+// Review observations are UI transcript items, not messages in the parent's
+// model context. The snapshot projection retains them across watch reconnects.
+func (a *Agent) publishReviewItem(id protocol.CommandID, item protocol.TranscriptItem) {
+	switch item.Kind {
+	case "thinking", "tool", "system":
+	default:
+		// The child prompt and raw JSON answer are internal report machinery.
+		return
+	}
+	if item.ID == "" {
+		return
+	}
+	prefix := "review:" + string(id) + ":"
+	item.ID = prefix + item.ID
+	if item.PreviousID != "" {
+		item.PreviousID = prefix + item.PreviousID
+	}
+	item.TurnID = ""
+	if item.CallID != "" {
+		item.CallID = protocol.CallID(prefix + string(item.CallID))
+	}
+	item.Args = append([]byte(nil), item.Args...)
+	var clipped bool
+	item.Text, clipped = sessionview.Clip(item.Text)
+	item.Truncated = item.Truncated || clipped
+	if len(item.Args) > sessionview.ArgsLimit {
+		item.Args = nil
+		item.Truncated = true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.flushStreamsLocked()
+	a.transcript.Put(item)
+	a.publishViewLocked(protocol.EventView{Kind: protocol.EventOperationProgress, SessionID: protocol.SessionID(a.SessionID()), Transcript: &item})
+}
+
+type reviewSaveError struct {
+	cause error
+	id    string
+}
+
+func (e *reviewSaveError) Error() string {
+	return fmt.Sprintf("report save failed: %v; retry with /review save %s", e.cause, e.id)
+}
+
+func (e *reviewSaveError) Unwrap() error { return e.cause }
+
+type pendingReview struct {
+	row  session.ReviewRecorded
+	text string
+}
+
+// Saving retries only the ordinary file and its session record, never the model.
+func (a *Agent) saveReview(id string) error {
+	state := a.codingState()
+	state.reviewMu.Lock()
+	defer state.reviewMu.Unlock()
+	report, ok := state.pendingReviews[id]
+	if !ok {
+		return errors.New("no pending report with this id")
+	}
+	a.mu.Lock()
+	cfg, sid := *a.services.cfg, a.conversation.sessionID
+	a.mu.Unlock()
+	row := report.row
+	if cfg.NoSessionPersistence {
+		row.ReportText = report.text
+	} else {
+		dir := filepath.Join(cfg.SessionDir, sid, "reviews")
+		row.ReportPath = base64.RawURLEncoding.EncodeToString([]byte(id)) + ".md"
+		if err := atomicfile.WriteFile(filepath.Join(dir, row.ReportPath), []byte(report.text), 0600); err != nil {
+			return err
+		}
+	}
+	if _, err := a.commitAuxiliary("review-"+id, row); err != nil {
+		return err
+	}
+	delete(state.pendingReviews, id)
+	if a.services.supervisor != nil {
+		var runs []*managedRun
+		for _, r := range a.services.supervisor.directory.Children() {
+			runs = append(runs, r)
+		}
+		for _, r := range runs {
+			r.mu.Lock()
+			if r.parent == a && r.reviewCommand != nil && string(r.reviewCommand.ID) == id && !r.fact.Child.Run.Active() && r.fact.Child.Run.SaveError != "" {
+				r.fact.Child.Run.Error = ""
+				r.fact.Child.Run.SaveError = ""
+				switch row.Status {
+				case "success":
+					r.fact.Child.Run.Status = "succeeded"
+				case "partial":
+					r.fact.Child.Run.Status = "partial"
+				case "cancelled":
+					r.fact.Child.Run.Status = "cancelled"
+				default:
+					r.fact.Child.Run.Status = "failed"
+					r.fact.Child.Run.Error = "审查失败；报告已保存，详见正文。"
+				}
+				r.err = nil
+				reply := enqueueRunRecordLocked(r, "report-saved")
+				r.mu.Unlock()
+				if err := r.parent.waitChildRecord(reply); err != nil {
+					return err
+				}
+				a.services.supervisor.publishChildOutcome(r)
+				continue
+			}
+			r.mu.Unlock()
+		}
+	}
+	return nil
 }

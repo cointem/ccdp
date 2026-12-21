@@ -365,3 +365,166 @@ func truncateUTF8(s string, n int) string {
 	}
 	return s
 }
+
+// BashTool runs shell commands. It is the agent's main ability to interact
+// with the real environment.
+type BashTool struct{}
+
+// NewBashTool creates the bash tool.
+func NewBashTool() *BashTool { return &BashTool{} }
+
+func (b *BashTool) Name() string { return "Bash" }
+
+func (b *BashTool) Description() string {
+	return "Run one /bin/sh command and wait for completion while the UI streams progress. Each call starts in cwd or the workspace; cd and exports do not persist. Use background=true for servers, watchers or independent work: return process_id immediately and receive completion at the next model boundary, without polling. stdin=pipe or tty=true also runs in the background for Process.write interaction; do not combine them. stdin defaults to closed. timeout_ms is the execution limit: foreground defaults to the configured timeout (normally 120000 ms), background has no default deadline; explicit 0 means none. Use the supplied continuation only when output is incomplete; never rerun a command to recover output or wait. Use TMPDIR or the workspace for temporary files. Tool caches are writable; credentials and private session state are protected. Additional access uses requested_capabilities and resumes this call after a decision; do not retry denied access."
+}
+func (b *BashTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"stdin":   map[string]any{"default": "closed", "type": "string", "enum": []string{"closed", "pipe"}},
+		"command": map[string]any{"type": "string"}, "cwd": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "background": map[string]any{"default": false, "type": "boolean"}, "timeout_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 3600000}, "tty": map[string]any{"default": false, "type": "boolean"}, "requested_capabilities": capabilityRequestSchema()}, "required": []string{"command"}}
+}
+func (b *BashTool) Execute(ctx *Context, args map[string]any) (Result, error) {
+	result, err := executeText(ctx, args, func(ctx *Context) (string, error) { return startCommand(ctx) })
+	return processResult(result), err
+}
+
+// processBuffer retains bytes without reallocating on each output fragment.
+// Its owner holds managedProcess.mu; readers receive independent snapshots.
+type processBuffer struct {
+	data       []byte
+	next, size int
+}
+
+func (b *processBuffer) Len() int { return b.size }
+
+func (b *processBuffer) Write(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if b.data == nil {
+		b.data = make([]byte, maxProcOutput)
+	}
+	if len(p) >= len(b.data) {
+		copy(b.data, p[len(p)-len(b.data):])
+		b.next, b.size = 0, len(b.data)
+		return
+	}
+	n := copy(b.data[b.next:], p)
+	copy(b.data, p[n:])
+	b.next = (b.next + len(p)) % len(b.data)
+	b.size = min(len(b.data), b.size+len(p))
+}
+
+func (b *processBuffer) Tail(limit int) []byte {
+	n := min(max(0, limit), b.size)
+	if n == 0 {
+		return nil
+	}
+	out := make([]byte, n)
+	start := (b.next - n + len(b.data)) % len(b.data)
+	first := copy(out, b.data[start:])
+	copy(out[first:], b.data[:n-first])
+	return out
+}
+
+// Output wakes the display, never the model. The tool result settles only
+// after exit (including its final output drain) or invocation cancellation.
+func (mp *managedProcess) waitForeground(ctx *Context) error {
+	call := ctx.Context
+	if call == nil {
+		call = context.Background()
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	var seen int64
+	flush := func() {
+		if ctx.ProcessProgress == nil {
+			return
+		}
+		mp.mu.Lock()
+		n := min(mp.total-seen, int64(mp.tail.Len()), 8192)
+		raw := mp.tail.Tail(int(n))
+		end := len(raw)
+		if !mp.exited {
+			for i := 0; i < len(raw); {
+				if !utf8.FullRune(raw[i:]) {
+					end = i
+					break
+				}
+				_, width := utf8.DecodeRune(raw[i:])
+				i += width
+			}
+		}
+		text := string(raw[:end])
+		omitted := mp.total-seen > n
+		progress := protocol.ProcessProgress{ID: mp.identity.ID, Offset: mp.total - int64(len(raw)), Next: mp.total - int64(len(raw)-end), Truncated: omitted}
+		seen = progress.Next
+		mp.mu.Unlock()
+		for len(text) > 0 && text[0]&0xc0 == 0x80 {
+			text = text[1:]
+			progress.Offset++
+		}
+		if omitted {
+			text = "\n… additional output saved to the command log …\n" + text
+		}
+		if text != "" {
+			ctx.ProcessProgress(progress, strings.ToValidUTF8(text, "�"))
+		}
+	}
+	for {
+		select {
+		case <-call.Done():
+			return call.Err()
+		case <-mp.done:
+			flush()
+			mp.mu.Lock()
+			err := mp.persistErr
+			mp.mu.Unlock()
+			return err
+		case <-ticker.C:
+			flush()
+		}
+	}
+}
+
+// Notifications carry a bounded tail even if retention already evicted the
+// log. They do not compete with reads for an output cursor.
+func (mp *managedProcess) completion() protocol.ProcessOutput {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	v := mp.identity.ProcessOutput
+	v.ResultID = "result." + v.ID
+	v.Status, v.Log = "exited", mp.logPath
+	if mp.reason != "" {
+		v.Status = mp.reason
+	}
+	code := 0
+	if mp.err != nil {
+		code = 1
+		if e, ok := mp.err.(interface{ ExitCode() int }); ok {
+			code = e.ExitCode()
+		}
+	}
+	v.ExitCode = &code
+	raw := mp.tail.Tail(4096)
+	start := 0
+	for start < len(raw) && !utf8.RuneStart(raw[start]) {
+		start++
+	}
+	v.Output = strings.ToValidUTF8(string(raw[start:]), "�")
+	v.Offset, v.Next = int(mp.total)-len(raw)+start, int(mp.total)
+	v.Truncated = v.Offset > 0
+	if v.Truncated {
+		v.Tail, v.Output = v.Output, ""
+		// The preview is not a consumed prefix. Continued reads start at byte
+		// zero; keeping the end cursor here would skip the missing output.
+		v.Offset, v.Next = 0, 0
+	}
+	if v.Log == "" {
+		v.Warning = "The process handle and retained log have been released; this notification contains the final output preview."
+	}
+	if mp.total > mp.logSize {
+		v.Warning += fmt.Sprintf(" %d output bytes were not retained in the log.", mp.total-mp.logSize)
+	}
+	return v
+}

@@ -2,15 +2,16 @@ package tui
 
 import (
 	"context"
-
+	"encoding/json"
 	"fmt"
-
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-
+	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // Live events use numeric turn IDs; the durable journal prefixes them.
@@ -147,4 +148,307 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 		text = fmt.Sprintf("[report from revision %d; current revision %d]\n%s", msg.report.Revision.LogSeq, m.snapshot.Revision.LogSeq, text)
 	}
 	m.addReport(historyCell{kind: "system", text: text, reportID: msg.commandID.String()})
+}
+
+type operationRecovery struct {
+	commandID protocol.CommandID
+	operation protocol.OperationResult
+	input     *protocol.InputResult
+	err       error
+}
+
+type operationsRecoveredMsg struct {
+	sessionID protocol.SessionID
+	results   []operationRecovery
+}
+
+// The new Watch is already attached before this read starts, so a completion
+// either appears in these durable results or arrives on the live subscription.
+func (m Model) recoverOperationsCmd() tea.Cmd {
+	reader, ok := m.client.(protocol.OperationReader)
+	if !ok {
+		return nil
+	}
+	var operations []Operation
+	for _, op := range m.Operations() {
+		_, needsReport := m.operationReports[op.CommandID]
+		if op.Active() || needsReport {
+			operations = append(operations, op)
+		}
+	}
+	if len(operations) == 0 {
+		return nil
+	}
+	sid := protocol.SessionID(m.sessionID)
+	return func() tea.Msg {
+		msg := operationsRecoveredMsg{sessionID: sid}
+		for _, op := range operations {
+			result := operationRecovery{commandID: op.CommandID}
+			if op.Type == protocol.CommandSubmitInput {
+				id := op.InputID
+				if id == "" {
+					id = protocol.InputID(op.CommandID)
+				}
+				input, err := reader.ReadInput(context.Background(), id)
+				result.input, result.err = &input, err
+			} else {
+				result.operation, result.err = reader.ReadOperation(context.Background(), op.CommandID)
+			}
+			msg.results = append(msg.results, result)
+		}
+		return msg
+	}
+}
+
+func (m *Model) applyRecoveredOperations(msg operationsRecoveredMsg) {
+	for _, result := range msg.results {
+		op, known := m.operation(result.commandID)
+		_, report := m.operationReports[op.CommandID]
+		if !known || !op.Active() && !report {
+			// Command IDs are unique across attachments. A handle replacement
+			// clears them; a live receipt or turn event may already settle them.
+			continue
+		}
+		if result.err != nil {
+			m.pushStatus("operation recovery: " + result.err.Error())
+			continue
+		}
+		if input := result.input; input != nil {
+			if input.Delivered {
+				op.TurnID = input.TurnID
+				m.operations[op.CommandID] = op
+				m.consumeSubmission(op.CommandID)
+			}
+			switch input.Status {
+			case protocol.TurnSucceeded, protocol.TurnFailed, protocol.TurnCancelled, protocol.TurnLimited, protocol.TurnBlocked:
+				m.finishInputOperation(op, input.Status, input.Error)
+			}
+			continue
+		}
+		done := result.operation
+		if !done.Complete {
+			continue
+		}
+		receipt := protocol.Receipt{CommandID: op.CommandID, SessionID: msg.sessionID,
+			OperationID: op.OperationID, Status: protocol.ReceiptApplied}
+		if done.Status != "success" && done.Status != "applied" {
+			code := done.Code
+			if code == "" {
+				code = protocol.ErrorInternal
+			}
+			receipt.Status = protocol.ReceiptRejected
+			receipt.Error = &protocol.CommandError{Code: code, Message: done.Error}
+		}
+		m.applyReceipt(receipt, op.Purpose)
+		if report && strings.TrimSpace(done.Output) != "" {
+			kind := "system"
+			if receipt.Rejected() {
+				kind = "error"
+			}
+			m.addReport(historyCell{kind: kind, text: codingReport(done.Output), reportID: op.CommandID.String()})
+		}
+		delete(m.operationReports, op.CommandID)
+	}
+}
+
+// commandForPolicy returns a copy of the confirmed sandbox/permission policy
+// so a pending mutation cannot modify a snapshot retained by the Model.
+func (m Model) sandboxPolicy() protocol.SandboxPolicy {
+	if m.hasSnapshot {
+		p := m.snapshot.Settings.Sandbox
+		p.AdditionalDirectories = append([]string(nil), p.AdditionalDirectories...)
+		p.AdditionalReadOnlyDirectories = append([]string(nil), p.AdditionalReadOnlyDirectories...)
+		p.DisallowedDirectories = append([]string(nil), p.DisallowedDirectories...)
+		return p
+	}
+	return protocol.SandboxPolicy{}
+}
+
+func (m Model) permissionPolicy() protocol.PermissionPolicy {
+	if m.hasSnapshot {
+		p := m.snapshot.Settings.Permission
+		p.AlwaysAllow = append([]string(nil), p.AlwaysAllow...)
+		p.AlwaysDeny = append([]string(nil), p.AlwaysDeny...)
+		return p
+	}
+	return protocol.PermissionPolicy{Mode: string(m.mode)}
+}
+
+// cyclePermissionMode toggles auto/manual on shift+tab. The local mode updates
+// immediately and the next snapshot confirms the change.
+func (m *Model) cyclePermissionMode() tea.Cmd {
+	// m.mode is refreshed from every authoritative snapshot, so cycling off it
+	// keeps rapid shift+tab presses chained correctly even before the round-trip
+	// for the previous change lands. Only fall back to the snapshot when no mode
+	// has been resolved locally yet.
+	current := m.mode
+	if current == "" && m.hasSnapshot {
+		current = permissions.Mode(m.snapshot.Settings.Permission.Mode)
+	}
+	ring := permissions.ValidModes
+	next := ring[0]
+	for i, mode := range ring {
+		if mode == current {
+			next = ring[(i+1)%len(ring)]
+			break
+		}
+	}
+	policy := m.permissionPolicy()
+	policy.Mode = string(next)
+	m.mode = next
+	return m.submitCommand(protocol.Command{Type: protocol.CommandSetPermissionPolicy,
+		PermissionPolicy: &protocol.SetPermissionPolicy{Policy: policy}}, "permission mode → "+string(next))
+}
+
+func (m Model) availableModels() []string {
+	if m.hasSnapshot {
+		seen := make(map[string]bool)
+		var models []string
+		for _, provider := range m.snapshot.Catalog.Providers {
+			for _, model := range provider.Models {
+				if model != "" && !seen[model] {
+					seen[model] = true
+					models = append(models, model)
+				}
+			}
+		}
+		if len(models) > 0 {
+			sort.Strings(models)
+			return models
+		}
+	}
+	if m.modelName != "" {
+		return []string{m.modelName}
+	}
+	return nil
+}
+
+func (m *Model) executeSelectorAction(action selectorAction, optionID string) tea.Cmd {
+	switch action.Kind {
+	case selectorEffort, selectorVerbosity:
+		value := optionID
+		if value == "default" {
+			value = ""
+		}
+		generation := &protocol.SetGeneration{}
+		if action.Kind == selectorEffort {
+			generation.ReasoningEffort = &value
+		} else {
+			generation.Verbosity = &value
+		}
+		return m.submitCommand(protocol.Command{Type: protocol.CommandSetGeneration, Generation: generation}, string(action.Kind)+" → "+optionID)
+	case selectorAgent:
+		return m.openAgentView(optionID)
+	case selectorModel:
+		return m.submitCommand(protocol.Command{Type: protocol.CommandSetModel,
+			Model: &protocol.SetModel{Model: optionID}}, "model → "+optionID)
+	case selectorMode:
+		policy := m.permissionPolicy()
+		policy.Mode = optionID
+		return m.submitCommand(protocol.Command{Type: protocol.CommandSetPermissionPolicy,
+			PermissionPolicy: &protocol.SetPermissionPolicy{Policy: policy}}, "permission mode → "+optionID)
+	case selectorRewind:
+		keep, ok := parseRewindOption(optionID)
+		if !ok {
+			return nil
+		}
+		return m.submitCommand(protocol.Command{Type: protocol.CommandRewindConversation,
+			Rewind: &protocol.RewindConversation{Count: keep}}, fmt.Sprintf("rewind to message %d submitted", keep))
+	case selectorResume:
+		return m.openResumeSession(optionID)
+	}
+	return nil
+}
+
+func (m *Model) pendingChildInteraction() *protocol.ChildSession {
+	if m == nil || m.routing == nil {
+		return nil
+	}
+	for i := range m.routing.rows {
+		if childNeedsAttention(m.routing.rows[i]) {
+			return &m.routing.rows[i]
+		}
+	}
+	return nil
+}
+
+func parseRewindOption(id string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "keep:"))
+	return n, err == nil && strings.HasPrefix(id, "keep:") && n >= 0
+}
+
+// Keep structured artifacts machine-readable on disk while presenting review
+// locations and explicit next actions in the terminal transcript.
+func codingReport(text string) string {
+	var v struct {
+		ReviewSessionID string `json:"review_session_id"`
+		DurationMs      int64  `json:"duration_ms"`
+		ID              string `json:"id"`
+		Status          string `json:"status"`
+		Summary         string `json:"summary"`
+		Message         string `json:"message"`
+		PlanID          string `json:"plan_id"`
+		Apply           string `json:"apply"`
+		Snapshot        string `json:"snapshot_id"`
+		Findings        []struct {
+			Severity    string `json:"severity"`
+			Title       string `json:"title"`
+			Path        string `json:"path"`
+			Line        int    `json:"line"`
+			Explanation string `json:"explanation"`
+			Evidence    string `json:"evidence"`
+		} `json:"findings"`
+		Reviewed []string `json:"reviewed"`
+		Skipped  []string `json:"skipped"`
+		Edits    []struct {
+			Path     string `json:"path"`
+			Conflict string `json:"conflict"`
+		} `json:"edits"`
+	}
+	if json.Unmarshal([]byte(text), &v) != nil {
+		return text
+	}
+	var b strings.Builder
+	if v.ReviewSessionID != "" {
+		return v.Message
+	}
+	if v.Snapshot != "" || v.ID != "" && v.Findings != nil {
+		status := map[string]string{"complete": "审查完成", "partial": "部分完成", "failed": "审查失败", "cancelled": "审查已停止"}[v.Status]
+		if status == "" {
+			status = v.Status
+		}
+		fmt.Fprintf(&b, "Review · %s", status)
+		if v.DurationMs > 0 {
+			fmt.Fprintf(&b, " · 用时 %s", formatElapsed(time.Duration(v.DurationMs)*time.Millisecond))
+		}
+		fmt.Fprintf(&b, "\n%s\nReport: %s\n", v.Summary, v.ID)
+		if len(v.Findings) == 0 && v.Status == "complete" {
+			b.WriteString("\n未发现明确缺陷。\n")
+		}
+		for _, f := range v.Findings {
+			fmt.Fprintf(&b, "\n[%s] %s:%d — %s\n%s\nEvidence: %s\n", f.Severity, f.Path, f.Line, f.Title, f.Explanation, f.Evidence)
+		}
+		if v.Snapshot == "" {
+			b.WriteString("\n快照未完成，本次审查尚未执行。")
+		} else {
+			fmt.Fprintf(&b, "\nReviewed %d files; skipped %d. Snapshot: %s", len(v.Reviewed), len(v.Skipped), v.Snapshot)
+		}
+		for _, p := range v.Skipped {
+			fmt.Fprintf(&b, "\nSkipped: %s", p)
+		}
+		return b.String()
+	}
+	if v.PlanID != "" && len(v.Edits) > 0 {
+		fmt.Fprintf(&b, "Plan: %s\n", v.PlanID)
+		for _, edit := range v.Edits {
+			if edit.Conflict != "" {
+				fmt.Fprintf(&b, "  conflict: %s — %s\n", edit.Path, edit.Conflict)
+			} else {
+				fmt.Fprintf(&b, "  %s\n", edit.Path)
+			}
+		}
+		fmt.Fprintf(&b, "\n%s", v.Apply)
+		return b.String()
+	}
+	return text
 }

@@ -227,3 +227,88 @@ func bindChildGoal(fact *session.ChildRunRecorded, opts Options) {
 		fact.GoalSessionID, fact.GoalID = opts.goalOwner.SessionID(), opts.goalOwnerID
 	}
 }
+
+// goalAccountTarget is the authority delegated to descendant requests. A child
+// can read the objective, check its captured budget binding, and transfer a
+// completed attempt by durable identity. It cannot mutate the parent's goal or
+// reach its config, journal, or locks.
+type goalAccountTarget interface {
+	SessionID() string
+	goalSnapshot() *protocol.Goal
+	admitGoalAttempt(id string) bool
+	accountGoalFinished(session.RequestManifest, session.Attempt, bool) error
+	persistenceFailure() error
+}
+
+func (a *Agent) goalSnapshot() *protocol.Goal {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return protocol.CloneGoal(a.conversation.durable.Goal)
+}
+
+// snapshotGoalRuns releases the supervisor lock before inspecting any run.
+// Run ownership is checked under run.mu, never while Agent.mu is held.
+func (a *Agent) snapshotGoalRuns() []*managedRun {
+	if a.services.supervisor == nil {
+		return nil
+	}
+	runs := make([]*managedRun, 0, len(a.services.supervisor.directory.Runs()))
+	for _, run := range a.services.supervisor.directory.Runs() {
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// cancelGoalChildren stops every active descendant charged to this goal,
+// regardless of join/notify/observe policy. Runs belonging to another goal or
+// ordinary work are unaffected, including runs reusing a child session id.
+func (a *Agent) cancelGoalChildren(id string) {
+	if id == "" {
+		return
+	}
+	for _, run := range a.snapshotGoalRuns() {
+		run.mu.Lock()
+		if run.opts.goalOwner == a && run.opts.goalOwnerID == id && run.fact.Child.Run.Active() && run.cancel != nil {
+			run.cancel()
+		}
+		run.mu.Unlock()
+	}
+}
+
+func (a *Agent) goalChildrenActive() bool {
+	a.mu.Lock()
+	id := ""
+	if a.conversation.durable.Goal != nil {
+		id = a.conversation.durable.Goal.ID
+	}
+	a.mu.Unlock()
+	if id == "" {
+		return false
+	}
+	for _, run := range a.snapshotGoalRuns() {
+		run.mu.Lock()
+		active := run.opts.goalOwner == a && run.opts.goalOwnerID == id && run.fact.Child.Run.Active()
+		run.mu.Unlock()
+		if active {
+			return true
+		}
+	}
+	return false
+}
+
+// persistGoal commits the goal before callers publish the new runtime state.
+func (a *Agent) persistGoal(goal *protocol.Goal) error {
+	return a.persistGoalLocked(goal)
+}
+
+// persistGoalLocked requires session ownership; it does not mutate a.goal.
+func (a *Agent) persistGoalLocked(goal *protocol.Goal) error {
+	p := a.persistenceHandle()
+	if p == nil {
+		return a.toolJournalFailure(errors.New("agent: session persistence is unavailable"))
+	}
+	if err := p.PersistGoal(goal); err != nil {
+		return a.toolJournalFailure(fmt.Errorf("agent: persist goal: %w", err))
+	}
+	return nil
+}

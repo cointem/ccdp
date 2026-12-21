@@ -3,17 +3,25 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"ccdp/internal/config"
+	"ccdp/internal/llm"
+	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
+	"ccdp/internal/session"
+	"ccdp/internal/tools"
 )
 
 // fakeLLM is a scripted OpenAI-compatible streaming server. Each turn it emits
@@ -393,5 +401,370 @@ func TestApprovalDeniedRemembered(t *testing.T) {
 	}
 	if gotApproval {
 		t.Fatalf("expected auto-denial without approval prompt, but approval was requested")
+	}
+}
+
+// newAgentForTest builds an agent with a temp session dir for unit tests that
+// do not need the LLM.
+func newAgentForTest(t *testing.T) *Agent {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.Workspace = dir
+	cfg.SessionDir = filepath.Join(dir, "sessions")
+
+	ag, err := testNew(t, &cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return ag
+}
+
+func TestImageContentParts(t *testing.T) {
+	ag := newAgentForTest(t)
+	defer ag.Close()
+
+	// Write a tiny PNG (1x1 transparent) into the workspace.
+	png := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+		0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	if err := os.WriteFile(filepath.Join(ag.services.cfg.Workspace, "pic.png"), png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	text := "Look at ![diagram](pic.png) and explain."
+	attachments, err := ag.freezeImageAttachments(text)
+	if err != nil || len(attachments) != 1 {
+		t.Fatalf("freeze image: attachments=%d err=%v", len(attachments), err)
+	}
+	parts, _, hasImage, err := ag.imageContentPartsForMessage(messages.Message{
+		Role:             messages.RoleUser,
+		Content:          text,
+		ImagesFrozen:     true,
+		ImageAttachments: attachments,
+	}, maxAttachmentBytes)
+	if err != nil || !hasImage {
+		t.Fatalf("expand image: hasImage=%v err=%v", hasImage, err)
+	}
+	if len(parts) != 3 {
+		t.Fatalf("expected 3 parts (text + image + text), got %d: %+v", len(parts), parts)
+	}
+	if parts[0].Type != "text" || parts[0].Text != "Look at " {
+		t.Errorf("bad first text part: %+v", parts[0])
+	}
+	if parts[1].Type != "image_url" || parts[1].ImageURL == nil {
+		t.Fatalf("expected image part: %+v", parts[1])
+	}
+	if len(parts[1].ImageURL.URL) < 30 || parts[1].ImageURL.URL[:22] != "data:image/png;base64," {
+		t.Errorf("bad data URL: %.30s…", parts[1].ImageURL.URL)
+	}
+	if parts[2].Type != "text" || parts[2].Text != " and explain." {
+		t.Errorf("bad trailing text part: %+v", parts[2])
+	}
+
+	// Missing file fails during freeze.
+	if _, err := ag.freezeImageAttachments("![x](missing.png) text"); err == nil {
+		t.Errorf("expected missing image error")
+	}
+	// Plain text has no image attachments.
+	if attachments, err := ag.freezeImageAttachments("plain text"); len(attachments) != 0 || err != nil {
+		t.Errorf("expected no attachments for plain text, got attachments=%+v err=%v", attachments, err)
+	}
+}
+
+func TestTraceWritten(t *testing.T) {
+	ag := newAgentForTest(t)
+	ag.emit(protocol.EventView{Kind: protocol.EventUserMessage, Text: "hello trace"})
+	ag.Close()
+
+	data, err := os.ReadFile(ag.TracePath())
+	if err != nil {
+		t.Fatalf("trace file missing: %v", err)
+	}
+	if !strings.Contains(string(data), "hello trace") {
+		t.Errorf("trace does not contain event: %s", data)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var event protocol.EventView
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Text == "hello trace" && (event.Kind != protocol.EventUserMessage || event.SessionID != protocol.SessionID(ag.SessionID())) {
+			t.Fatalf("diagnostics lost the Watch event identity: %+v", event)
+		}
+	}
+}
+
+func TestExternalCommandReadOnlyChecksCompleteArgv(t *testing.T) {
+	cases := []struct {
+		argv []string
+		want bool
+	}{
+		{[]string{"git", "status", "--short"}, true},
+		{[]string{"git", "branch", "--show-current"}, true},
+		{[]string{"git", "branch", "-D", "main"}, false},
+		{[]string{"git", "branch", "--move", "old", "new"}, false},
+		{[]string{"git", "diff", "--output=/tmp/result"}, false},
+		{[]string{"git", "remote", "get-url", "origin"}, true},
+		{[]string{"gh", "pr", "view", "--web"}, false},
+		{[]string{"gh", "pr", "view", "--json", "url"}, true},
+		{[]string{"gh", "pr", "merge", "123"}, false},
+	}
+	for _, tc := range cases {
+		if got := externalCommandReadOnly(tc.argv); got != tc.want {
+			t.Errorf("externalCommandReadOnly(%q) = %v, want %v", tc.argv, got, tc.want)
+		}
+	}
+}
+
+func TestExternalCommandFailureExplainsGitStatus(t *testing.T) {
+	if got := externalCommandFailure("git", 129,
+		"warning: Not a git repository. Use --no-index to compare two paths outside a working tree\nusage: git diff --no-index").Error(); got != "git failed: workspace is not a git repository" {
+		t.Fatalf("not-a-repository message = %q", got)
+	}
+	if got := externalCommandFailure("git", 128, "fatal: bad revision").Error(); got != "git exited with status 128: fatal: bad revision" {
+		t.Fatalf("reason passthrough = %q", got)
+	}
+	if got := externalCommandFailure("gh", 1, "").Error(); got != "gh exited with status 1" {
+		t.Fatalf("empty-output message = %q", got)
+	}
+}
+
+func TestTypedGitAuthorizationPreservesDenials(t *testing.T) {
+	a := &Agent{services: sessionServices{perms: permissions.NewManager(permissions.ModeManual, permissions.Policy{})}}
+	argv := []string{"git", "status", "--short"}
+	if err := a.authorizeGitQuery(context.Background(), "query", argv); err != nil {
+		t.Fatal(err)
+	}
+	a.services.perms.SetPolicy(permissions.Policy{AlwaysDeny: []string{"Bash:git status*"}})
+	if err := a.authorizeGitQuery(context.Background(), "query", argv); err == nil {
+		t.Fatal("typed query bypassed deny")
+	}
+	a.services.perms.SetPolicy(permissions.Policy{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := a.authorizeGitQuery(ctx, "query", argv); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled query: %v", err)
+	}
+}
+
+func TestTypedMutatingGitCannotQuoteAwayHardDenials(t *testing.T) {
+	a := &Agent{services: sessionServices{perms: permissions.NewManager(permissions.ModeAuto, permissions.Policy{})}}
+	force := formatExternalCommand([]string{"git", "push", "-f", "origin"})
+	if err := a.precheckCommand("Bash", map[string]any{"command": force}, permissions.KindShell); err == nil {
+		t.Fatal("quoted force push bypassed hard deny")
+	}
+	a.services.perms.SetPolicy(permissions.Policy{AlwaysDeny: []string{"Bash:git push*"}})
+	push := formatExternalCommand([]string{"git", "push", "origin"})
+	if err := a.authorizeCommand(context.Background(), "push", "Bash", map[string]any{"command": push}, permissions.KindShell); err == nil {
+		t.Fatal("quoted push bypassed configured deny")
+	}
+}
+
+func clarificationQuestions() []protocol.Question {
+	return []protocol.Question{{Question: "Which database?", Header: "Database", Options: []protocol.QuestionOption{{Label: "SQLite", Description: "Local"}, {Label: "Postgres", Description: "Server"}}}}
+}
+
+func TestQuestionRoundTripAndReasoningWire(t *testing.T) {
+	var calls atomic.Int32
+	requests := make(chan llm.CompletionRequest, 4)
+	args, _ := json.Marshal(map[string]any{"questions": clarificationQuestions()})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req llm.CompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		requests <- req
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": "Need database clarification", "tool_calls": []any{map[string]any{"index": 0, "id": "ask-1", "type": "function", "function": map[string]any{"name": "AskUserQuestion", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			writeSSE(w, string(chunk))
+		} else {
+			writeSSE(w, `{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`)
+		}
+		writeSSE(w, "[DONE]")
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	cfg.Workspace, cfg.SessionDir = t.TempDir(), t.TempDir()
+	cfg.BaseURL, cfg.Model = server.URL, "deepseek-test"
+	cfg.ReasoningEffort, cfg.Verbosity = "high", "low"
+	ag, err := testNew(t, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ag.Close()
+	events := watchTestEvents(t, ag)
+	go ag.Run()
+	submitTestInput(t, ag, "Build a database app")
+	seen := drainUntil(t, events, 5*time.Second, func(ev protocol.EventView) bool { return ev.Kind == protocol.EventQuestionRequest })
+	request := seen[len(seen)-1].Question
+	if request == nil {
+		t.Fatal("missing question")
+	}
+	view, _ := ag.Snapshot(context.Background())
+	if view.Question == nil || view.Approval != nil {
+		t.Fatal("question must have its own snapshot slot")
+	}
+	view.Question.Questions[0].Options[0].Label = "corrupted"
+	submitAnswer := func(id string, answer protocol.AnswerQuestion) protocol.Receipt {
+		return submitTestCommand(t, ag, protocol.Command{ID: protocol.CommandID(id), SessionID: protocol.SessionID(ag.SessionID()), Type: protocol.CommandAnswerQuestion, Answer: &answer})
+	}
+	if !submitAnswer("stale", protocol.AnswerQuestion{RequestID: "stale", Cancelled: true}).Rejected() {
+		t.Fatal("stale answer accepted")
+	}
+	invalid := protocol.AnswerQuestion{RequestID: request.ID, Answers: []protocol.QuestionAnswer{{Selected: []string{"invalid"}}}}
+	if !submitAnswer("invalid", invalid).Rejected() {
+		t.Fatal("invalid answer accepted")
+	}
+	// Change both settings while AskUserQuestion is still executing.
+	if receipt := submitTestCommand(t, ag, protocol.NewSetModel("switch-model", view.SessionID, "deepseek-followup")); !receipt.Applied() {
+		t.Fatal(receipt.Error)
+	}
+	effort := "medium"
+	if receipt := submitTestCommand(t, ag, protocol.Command{ID: "switch-effort", SessionID: view.SessionID, Type: protocol.CommandSetGeneration, Generation: &protocol.SetGeneration{ReasoningEffort: &effort}}); !receipt.Applied() {
+		t.Fatal(receipt.Error)
+	}
+	answer := protocol.AnswerQuestion{RequestID: request.ID, Answers: []protocol.QuestionAnswer{{Selected: []string{"SQLite"}, Text: "离线使用"}}}
+	if receipt := submitAnswer("answer", answer); receipt.Rejected() {
+		t.Fatal(receipt.Error)
+	}
+	if !submitAnswer("duplicate", answer).Rejected() {
+		t.Fatal("duplicate answer accepted")
+	}
+	drainUntil(t, events, 5*time.Second, func(ev protocol.EventView) bool { return ev.Kind == protocol.EventTurnDone })
+	first, second := <-requests, <-requests
+	if first.Model != "deepseek-test" || first.ReasoningEffort != "high" || first.Verbosity != "low" || first.Thinking == nil || first.Thinking.Type != "enabled" {
+		t.Fatalf("missing generation controls: %+v", first)
+	}
+	if second.Model != "deepseek-followup" || second.ReasoningEffort != effort {
+		t.Fatalf("request after tool completion used model %q and effort %q", second.Model, second.ReasoningEffort)
+	}
+	var foundReasoning, foundAnswer bool
+	for _, msg := range second.Messages {
+		if msg.Role == "assistant" && msg.ReasoningContent == "Need database clarification" {
+			foundReasoning = true
+		}
+		if msg.Role == "tool" {
+			text, _ := msg.Content.(string)
+			foundAnswer = strings.Contains(text, "SQLite") && strings.Contains(text, "离线使用")
+		}
+	}
+	if !foundReasoning || !foundAnswer {
+		t.Fatalf("second request lost reasoning/answer: %+v", second.Messages)
+	}
+	// The durable message round trip also preserves provider reasoning.
+	for _, msg := range ag.conversation.durable.History {
+		if msg.ReasoningContent == "" {
+			continue
+		}
+		typed, err := messageToSession(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := session.DecodeMessage(typed)
+		if err != nil || restored.ReasoningContent != msg.ReasoningContent {
+			t.Fatalf("reasoning replay: %+v %v", restored, err)
+		}
+	}
+}
+
+func TestQuestionCapabilityAndCancellation(t *testing.T) {
+	ag := newAgentForTest(t)
+	defer ag.Close()
+	tool := &askUserQuestionTool{ag: ag}
+	if toolKind(tool) != permissions.KindState || readOnlyImplementation(tool) {
+		t.Fatal("question must be a serial control operation")
+	}
+	if decision, _ := ag.services.perms.Check(tool.Name(), nil, toolKind(tool)); decision != permissions.DecisionAllow {
+		t.Fatal("permission policy denied clarification")
+	}
+	raw, _ := json.Marshal(map[string]any{"questions": clarificationQuestions()})
+	var args map[string]any
+	_ = json.Unmarshal(raw, &args)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { _, err := executeToolText(tool, &tools.Context{Context: ctx, Args: args}); result <- err }()
+	deadline := time.After(time.Second)
+	for {
+		snapshot, _ := ag.Snapshot(context.Background())
+		if snapshot.Question != nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("question was not published")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel result: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled question blocked")
+	}
+	snapshot, _ := ag.Snapshot(context.Background())
+	if snapshot.Question != nil {
+		t.Fatal("cancelled question still pending")
+	}
+}
+
+func TestGenerationSettingsPersistResetAndFreeze(t *testing.T) {
+	ag := newAgentForTest(t)
+	defer ag.Close()
+	go ag.Run()
+	effort, verbosity := "max", "low"
+	update := func() protocol.Receipt {
+		return submitTestCommand(t, ag, protocol.Command{ID: protocol.CommandID(nextRuntimeID("generation")), SessionID: protocol.SessionID(ag.SessionID()), Type: protocol.CommandSetGeneration, Generation: &protocol.SetGeneration{ReasoningEffort: &effort, Verbosity: &verbosity}})
+	}
+	if receipt := update(); receipt.Rejected() {
+		t.Fatal(receipt.Error)
+	}
+	snapshot, _ := ag.Snapshot(context.Background())
+	if snapshot.Settings.ReasoningEffort != "max" || snapshot.Settings.Verbosity != "low" {
+		t.Fatal("settings not published")
+	}
+	frozen := cloneConfig(ag.services.cfg)
+	req := ag.buildRequestFromConfig(frozen, ag.currentSandbox().Snapshot(), "openai-test", "test", nil, nil)
+	if req.ReasoningEffort != "max" || req.Verbosity != "low" {
+		t.Fatal("request lost settings")
+	}
+	effort, verbosity = "", ""
+	if receipt := update(); receipt.Rejected() {
+		t.Fatal(receipt.Error)
+	}
+	ag.mu.Lock()
+	settings := ag.sessionSettingsLocked()
+	ag.mu.Unlock()
+	restored := frozen
+	applySessionSettingsToConfig(&restored, settings)
+	if restored.ReasoningEffort != "" || restored.Verbosity != "" {
+		t.Fatal("explicit default not restored")
+	}
+	if req.ReasoningEffort != "max" {
+		t.Fatal("prepared request mutated")
+	}
+	req = ag.buildRequestFromConfig(restored, ag.currentSandbox().Snapshot(), "openai-test", "test", nil, nil)
+	body, _ := json.Marshal(req)
+	if req.ReasoningEffort != config.DefaultReasoningEffort {
+		t.Fatalf("reset effort = %q, want built-in default %q", req.ReasoningEffort, config.DefaultReasoningEffort)
+	}
+	if strings.Contains(string(body), "verbosity") {
+		t.Fatalf("verbosity must stay omitted when unset: %s", body)
+	}
+	restored.ReasoningEffort = "none"
+	req = ag.buildRequestFromConfig(restored, ag.currentSandbox().Snapshot(), "deepseek-test", "test", []messages.Message{{Role: messages.RoleAssistant, Content: "ok", ReasoningContent: "reason"}}, nil)
+	if req.Thinking == nil || req.Thinking.Type != "disabled" || req.ReasoningEffort != "" {
+		t.Fatal("DeepSeek none must disable thinking")
 	}
 }
