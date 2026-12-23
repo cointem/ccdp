@@ -135,19 +135,22 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 	if msg.err != nil {
 		m.addReport(historyCell{kind: "error", text: "query failed: " + msg.err.Error(), reportID: msg.commandID.String()})
 		m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "query failed: " + msg.err.Error(), Sticky: true})
-		return
+	} else {
+		text := strings.TrimSpace(msg.report.Text)
+		if text == "" {
+			text = "(empty query result)"
+		}
+		// A query is read-only, so a late result is still useful, but make its
+		// revision boundary explicit instead of allowing an async report to look
+		// like current mutable state.
+		if m.hasSnapshot && msg.report.Revision.LogSeq != 0 && msg.report.Revision.LogSeq < m.snapshot.Revision.LogSeq {
+			text = fmt.Sprintf("[report from revision %d; current revision %d]\n%s", msg.report.Revision.LogSeq, m.snapshot.Revision.LogSeq, text)
+		}
+		m.addReport(historyCell{kind: "system", text: text, reportID: msg.commandID.String()})
 	}
-	text := strings.TrimSpace(msg.report.Text)
-	if text == "" {
-		text = "(empty query result)"
-	}
-	// A query is read-only, so a late result is still useful, but make its
-	// revision boundary explicit instead of allowing an async report to look
-	// like current mutable state.
-	if m.hasSnapshot && msg.report.Revision.LogSeq != 0 && msg.report.Revision.LogSeq < m.snapshot.Revision.LogSeq {
-		text = fmt.Sprintf("[report from revision %d; current revision %d]\n%s", msg.report.Revision.LogSeq, m.snapshot.Revision.LogSeq, text)
-	}
-	m.addReport(historyCell{kind: "system", text: text, reportID: msg.commandID.String()})
+	m.renderVisibleTranscript()
+	m.followOutput = true
+	m.viewport.GotoBottom()
 }
 
 type operationRecovery struct {
@@ -201,6 +204,7 @@ func (m Model) recoverOperationsCmd() tea.Cmd {
 }
 
 func (m *Model) applyRecoveredOperations(msg operationsRecoveredMsg) {
+	addedReport := false
 	for _, result := range msg.results {
 		op, known := m.operation(result.commandID)
 		_, report := m.operationReports[op.CommandID]
@@ -246,8 +250,12 @@ func (m *Model) applyRecoveredOperations(msg operationsRecoveredMsg) {
 				kind = "error"
 			}
 			m.addReport(historyCell{kind: kind, text: codingReport(done.Output), reportID: op.CommandID.String()})
+			addedReport = true
 		}
 		delete(m.operationReports, op.CommandID)
+	}
+	if addedReport {
+		m.renderVisibleTranscript()
 	}
 }
 
