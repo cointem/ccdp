@@ -8,6 +8,7 @@ import (
 
 	"ccdp/internal/events"
 	"ccdp/internal/hooks"
+	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 )
@@ -34,13 +35,7 @@ func (a *Agent) beginTurnLocked(label, text string) {
 	}
 	a.decisions.approvalCache = map[string]bool{}
 	a.budget.outputBudget, a.turnMemory.guardianUses = 0, 0
-	a.modelsState.usedFallback = false
-	if primary := a.modelsState.primaryBinding; primary.client != nil {
-		a.services.client = primary.client
-		a.modelsState.activeModel = primary.model
-		primary.version = a.modelsState.activeBinding.version + 1
-		a.modelsState.activeBinding = primary
-	}
+	a.restorePrimaryBindingLocked()
 }
 
 // interrupted reports whether the current turn was interrupted or stopped.
@@ -223,7 +218,7 @@ func (a *Agent) runTurn(input turnInput) {
 		}
 		steps++
 		a.emitStatus("thinking…")
-		outcome := a.runStep(turnCtx, prepared, &continueCount)
+		outcome := a.runStep(turnCtx, prepared, &continueCount, &preparation.fallback)
 		if outcome.action == stepInvalidToolCall {
 			if a.interrupted() {
 				a.postTurnNote(turnNoteRecorded{interrupted: true})
@@ -330,10 +325,9 @@ func (a *Agent) settleTurnLocked(turnID protocol.TurnID, saveErr error) {
 
 // handleStreamError classifies a provider-stream failure and resolves it. It
 // returns true when the caller should retry the step against the fallback model
-// (the primary client failed once and the fallback budget for this turn is
-// unused); false ends the turn, having emitted the
-// appropriate error/interruption signal.
-func (a *Agent) handleStreamError(streamErr error, allowFallback bool) bool {
+// (only for transient provider failures while the per-turn fallback budget is
+// unused); false ends the turn after emitting the error or interruption signal.
+func (a *Agent) handleStreamError(streamErr error, model string, allowFallback bool, fallback **fallbackRecord) bool {
 	if errors.Is(streamErr, errGoalStopped) {
 		a.reportStoppedGoal()
 		return false
@@ -347,16 +341,36 @@ func (a *Agent) handleStreamError(streamErr error, allowFallback bool) bool {
 		a.emitStatus("stream interrupted")
 		return false
 	}
-	// Retry once with the fallback binding. The next step captures its model
-	// and client together for request construction.
-	if allowFallback {
-		if model := a.requestFallback(); model != "" {
-			a.emitStatus("primary model failed (%v) — falling back to %s", streamErr, model)
+	// Only fall back on transient provider failures (429/5xx/transport). Client
+	// rejections such as 404 (model unavailable) or 401/403 must surface directly.
+	if allowFallback && canFallbackStreamError(streamErr) {
+		if target := a.requestFallback(); target != "" {
+			if fallback != nil {
+				*fallback = &fallbackRecord{primaryModel: model, primaryErr: streamErr, fallbackTo: target}
+			}
+			a.emitStatus("primary model %s failed (%v) — falling back to %s", model, streamErr, target)
 			return true
 		}
 	}
-	a.emit(protocol.EventView{Kind: protocol.EventError, Text: "LLM error: " + streamErr.Error()})
+	var prior *fallbackRecord
+	if fallback != nil {
+		prior = *fallback
+	}
+	a.emit(protocol.EventView{Kind: protocol.EventError, Text: formatStreamError(model, streamErr, prior).Error()})
 	return false
+}
+
+func canFallbackStreamError(err error) bool {
+	_, retryable := llm.RetryAfter(err)
+	return retryable
+}
+
+func formatStreamError(model string, streamErr error, prior *fallbackRecord) error {
+	if prior != nil {
+		return fmt.Errorf("LLM error (%s): %w; fallback (%s) also failed: %v",
+			prior.primaryModel, prior.primaryErr, model, streamErr)
+	}
+	return fmt.Errorf("LLM error: %w", streamErr)
 }
 
 // turnFinished settles worker-owned goal work, then transfers the
@@ -392,6 +406,7 @@ func (a *Agent) completeTurn(completion turnCompleted) {
 	} else {
 		a.lifecycle.phase = protocol.PhaseIdle
 	}
+	a.restorePrimaryBindingLocked()
 	a.settleTurnLocked(turnID, saveErr)
 	a.mu.Unlock()
 	if saveErr != nil {

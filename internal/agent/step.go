@@ -51,6 +51,7 @@ func (a *Agent) applyBindingLocked(binding modelBinding) {
 	if binding.model != a.modelsState.activeBinding.model {
 		a.conversation.modelSwitchMsg = "# Model\nYou have been switched to the model \"" + binding.model + "\". Adjust your responses to its capabilities."
 	}
+	a.modelsState.usedFallback = false
 	a.modelsState.activeBinding = binding
 	a.services.client = binding.client
 	a.modelsState.primaryBinding = binding

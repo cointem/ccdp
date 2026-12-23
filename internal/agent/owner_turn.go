@@ -201,14 +201,11 @@ func (a *Agent) prepareTurnCleanup() turnCleanupResult {
 func (a *Agent) selectFallback() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	fallback := a.modelsState.fallbackBinding
-	if a.modelsState.usedFallback || fallback.client == nil {
+	fallback, ok := a.modelsState.activateFallback()
+	if !ok {
 		return ""
 	}
-	a.modelsState.usedFallback = true
-	a.services.client, a.modelsState.activeModel = fallback.client, fallback.model
-	fallback.version = a.modelsState.activeBinding.version + 1
-	a.modelsState.activeBinding = fallback
+	a.services.client = fallback.client
 	return fallback.model
 }
 func (a *Agent) requestFallback() string {

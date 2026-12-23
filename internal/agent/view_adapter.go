@@ -155,7 +155,7 @@ func (a *Agent) contextTokenBreakdownLocked() (used, messageTokens, toolTokens i
 }
 
 func (a *Agent) settingsSnapshotLocked() protocol.SettingsSnapshot {
-	b := a.modelsState.activeBinding
+	b := a.modelsState.selected()
 	effort := a.services.cfg.ReasoningEffortFor(b.model)
 	levels := a.services.cfg.ReasoningEffortsFor(b.model)
 	return protocol.SettingsSnapshot{Revision: a.sequences.settingsRev, Workspace: a.services.cfg.Workspace,
@@ -167,7 +167,7 @@ func (a *Agent) settingsSnapshotLocked() protocol.SettingsSnapshot {
 			AdditionalReadOnlyDirectories: append([]string(nil), a.services.cfg.AdditionalReadOnlyDirectories...),
 			DisallowedDirectories:         append([]string(nil), a.services.cfg.DisallowedDirectories...), Revision: a.sequences.settingsRev},
 		ReasoningEffort: effort, ReasoningEfforts: levels, ReasoningEffortSupported: slices.Contains(levels, effort), Verbosity: a.services.cfg.Verbosity,
-		ContextWindow: a.contextWindowLocked(), CompactThreshold: a.services.cfg.CompactThreshold, MaxOutputTokens: a.services.cfg.MaxOutputTokensFor(a.activeModelLocked()), MaxTurns: a.services.cfg.MaxTurns}
+		ContextWindow: a.contextWindowLocked(), CompactThreshold: a.services.cfg.CompactThreshold, MaxOutputTokens: a.services.cfg.MaxOutputTokensFor(b.model), MaxTurns: a.services.cfg.MaxTurns}
 }
 
 // defaultProviderID names the unscoped top-level base_url/api_key pair in the
@@ -212,14 +212,14 @@ func (a *Agent) catalogSnapshotLocked() protocol.CatalogSnapshot {
 		resolved := a.services.cfg.ResolveProvider(a.configuredModel)
 		publish(resolved.ID, a.configuredModel)
 	}
-	if a.modelsState.activeBinding.model != "" {
+	if selected := a.modelsState.selected(); selected.model != "" {
 		switch {
-		case a.modelsState.activeBinding.providerID != "":
-			publish(a.modelsState.activeBinding.providerID, a.modelsState.activeBinding.model)
-		case a.modelsState.activeBinding.routeKind != "" && a.modelsState.activeBinding.routeKind != "http":
-			publish(a.modelsState.activeBinding.provider, a.modelsState.activeBinding.model)
+		case selected.providerID != "":
+			publish(selected.providerID, selected.model)
+		case selected.routeKind != "" && selected.routeKind != "http":
+			publish(selected.provider, selected.model)
 		default:
-			publish(defaultProviderID, a.modelsState.activeBinding.model)
+			publish(defaultProviderID, selected.model)
 		}
 	}
 	for _, entry := range entries {

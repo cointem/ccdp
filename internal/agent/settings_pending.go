@@ -35,7 +35,7 @@ func (a *Agent) applySettingsCommand(cmd protocol.Command, mutate settingsMutato
 		return a.rejectedReceipt(cmd, protocol.ErrorBusy, "sandbox capability revocation is in progress")
 	}
 	target := a.sessionSettingsLocked()
-	active := a.modelsState.activeBinding
+	active := a.modelsState.selected()
 	sourceRevision := a.sequences.settingsRev
 	oldSandbox := a.services.sandbox
 	oldConfig := cloneConfig(a.services.cfg)

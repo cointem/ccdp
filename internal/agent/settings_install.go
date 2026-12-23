@@ -113,6 +113,7 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 		a.services.baseCfg.Workspace = candidate.cfg.Workspace
 	}
 	if binding.client != nil {
+		a.modelsState.usedFallback = false
 		a.modelsState.activeBinding = binding
 		a.services.client = binding.client
 		a.modelsState.primaryBinding = binding
@@ -152,7 +153,7 @@ func (a *Agent) reloadUserPreferences(cmd protocol.Command) protocol.Receipt {
 	defer a.settingsCommitMu.Unlock()
 	a.mu.Lock()
 	base, cfg := a.services.baseCfg.Clone(), a.services.cfg.Clone()
-	active := a.modelsState.activeBinding
+	active := a.modelsState.selected()
 	models := a.services.models.Freeze()
 	child := a.children.childState != nil
 	nextRevision := a.sequences.settingsRev + 1

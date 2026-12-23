@@ -53,7 +53,7 @@ func (a *Agent) prepareSettingsCandidate(workspace string) (*settingsCandidate, 
 	a.mu.Lock()
 	base := a.services.baseCfg.Clone()
 	store := a.services.trustStore
-	active := a.modelsState.activeBinding
+	active := a.modelsState.selected()
 	var models *plugin.ModelRegistry
 	if a.services.models != nil {
 		models = a.services.models.Freeze()
@@ -288,7 +288,7 @@ func (a *Agent) settingsForCandidateLocked(candidate *settingsCandidate) session
 	settings.MemoryReadOnly, settings.MemoryHistory = candidate.cfg.MemoryReadOnly, candidate.cfg.MemoryHistory
 	binding := candidate.binding
 	if binding.model == "" {
-		binding = a.modelsState.activeBinding
+		binding = a.modelsState.selected()
 	}
 	if binding.model != "" {
 		settings.Model = binding.model

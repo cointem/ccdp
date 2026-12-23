@@ -60,6 +60,57 @@ type modelState struct {
 	activeBinding modelBinding
 }
 
+// selected returns the user-selected primary binding, never a turn-scoped
+// fallback override. Version stays monotonic across fallback transitions.
+func (s *modelState) selected() modelBinding {
+	b := s.activeBinding
+	if s.primaryBinding.model != "" || s.primaryBinding.client != nil {
+		b = s.primaryBinding
+	}
+	if s.activeBinding.version > b.version {
+		b.version = s.activeBinding.version
+	}
+	return b
+}
+
+// activateFallback promotes the configured fallback binding for the rest of the
+// current turn. It never falls back twice in one turn or to the same model.
+func (s *modelState) activateFallback() (modelBinding, bool) {
+	fallback := s.fallbackBinding
+	if s.usedFallback || fallback.client == nil || fallback.model == s.activeBinding.model {
+		return modelBinding{}, false
+	}
+	s.usedFallback = true
+	fallback.version = s.activeBinding.version + 1
+	s.activeModel = fallback.model
+	s.activeBinding = fallback
+	return fallback, true
+}
+
+// restorePrimary clears any turn-scoped fallback override without bumping
+// binding version when the primary binding is already active.
+func (s *modelState) restorePrimary() (modelBinding, bool) {
+	wasFallback := s.usedFallback
+	s.usedFallback = false
+	primary := s.primaryBinding
+	if primary.client == nil {
+		return modelBinding{}, false
+	}
+	if !wasFallback && s.activeBinding.model == primary.model && s.activeBinding.client == primary.client {
+		return primary, false
+	}
+	primary.version = s.activeBinding.version + 1
+	s.activeModel = primary.model
+	s.activeBinding = primary
+	return primary, true
+}
+
+func (a *Agent) restorePrimaryBindingLocked() {
+	if primary, restored := a.modelsState.restorePrimary(); restored {
+		a.services.client = primary.client
+	}
+}
+
 // budgetState groups per-turn tool-output accounting (guarded by mu).
 type budgetState struct {
 	outputBudget int

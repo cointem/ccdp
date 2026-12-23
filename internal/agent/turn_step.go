@@ -17,6 +17,12 @@ import (
 	"ccdp/internal/tools"
 )
 
+type fallbackRecord struct {
+	primaryModel string
+	primaryErr   error
+	fallbackTo   string
+}
+
 // A retry keeps the same input boundary. A new response/tool round starts a
 // new boundary, allowing at most one steer before its next provider request.
 type stepPreparation struct {
@@ -26,6 +32,7 @@ type stepPreparation struct {
 	attachmentsChecked bool
 	contextRecovered   bool
 	toolCallError      error
+	fallback           *fallbackRecord
 }
 
 type preparedStep struct {
@@ -167,7 +174,7 @@ func (a *Agent) consumeStepInputs(state *stepPreparation) error {
 // runStep owns the frozen request lease until its response and all tool results
 // have been committed. Every return releases it; waiting for child work belongs
 // to runTurn, after this function has returned.
-func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCount *int) stepOutcome {
+func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCount *int, fallback **fallbackRecord) stepOutcome {
 	step := prepared.runtime
 	defer a.releaseStepContext(step)
 	var streamed strings.Builder
@@ -211,11 +218,15 @@ func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCoun
 		if empty && errors.Is(streamErr, llm.ErrContextWindowExceeded) && !a.interrupted() {
 			return stepOutcome{action: stepRecoverContext, err: fmt.Errorf("LLM error: %w", streamErr)}
 		}
-		if a.handleStreamError(streamErr, empty) {
+		if a.handleStreamError(streamErr, step.binding.model, empty, fallback) {
 			return stepOutcome{action: stepRetry}
 		}
 		if !a.interrupted() && !errors.Is(streamErr, errGoalStopped) {
-			return stepOutcome{err: fmt.Errorf("LLM error: %w", streamErr)}
+			var prior *fallbackRecord
+			if fallback != nil {
+				prior = *fallback
+			}
+			return stepOutcome{err: formatStreamError(step.binding.model, streamErr, prior)}
 		}
 		return stepOutcome{}
 	}

@@ -272,12 +272,16 @@ func (a *Agent) sessionSettingsLocked() session.Settings {
 	if a == nil {
 		return settings
 	}
-	settings.Model = a.activeModelLocked()
-	settings.Provider = a.modelsState.activeBinding.provider
+	selected := a.modelsState.selected()
+	settings.Model = selected.model
+	if settings.Model == "" {
+		settings.Model = a.activeModelLocked()
+	}
+	settings.Provider = selected.provider
 	if settings.Provider == "" && a.services.client != nil {
 		settings.Provider = a.services.client.Name()
 	}
-	settings.Endpoint = a.modelsState.activeBinding.endpoint
+	settings.Endpoint = selected.endpoint
 	if settings.Endpoint == "" {
 		settings.Endpoint = a.services.cfg.BaseURL
 	}
@@ -303,7 +307,7 @@ func (a *Agent) sessionSettingsLocked() session.Settings {
 	settings.MaxResultSizeBytes = a.services.cfg.MaxResultSizeBytes
 	settings.MaxTurns = a.services.cfg.MaxTurns
 
-	maxOutputTokens := a.services.cfg.MaxOutputTokensFor(a.activeModelLocked())
+	maxOutputTokens := a.services.cfg.MaxOutputTokensFor(settings.Model)
 	settings.MaxOutputTokens = &maxOutputTokens
 	settings.ReasoningEffort = a.services.cfg.ReasoningEffort
 	settings.Verbosity = a.services.cfg.Verbosity
