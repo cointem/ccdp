@@ -12,6 +12,7 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -109,7 +110,7 @@ func (a *Agent) summarizeBranchFrozen(span []messages.Message, binding modelBind
 		Stream:    true,
 		MaxTokens: intPtr(1024),
 	}
-	applyGenerationRequest(metadata.Config, &req)
+	prompt.ApplyGeneration(metadata.Config, &req)
 	call, err := a.prepareProviderCall(binding, req)
 	if err != nil {
 		return "", err
@@ -280,7 +281,7 @@ func (a *Agent) snapshotForkSource(keep int) (oldID string, sourceCfg config.Con
 // injected branch-summary system message, and the kept prefix. The tool_call↔
 // result boundary is sanitized so the child's first provider request is valid.
 func buildForkBranch(prefix []messages.Message, summary, oldID string, branchPoint int, newCreatedAt time.Time) []messages.Message {
-	prefix = sanitizeToolPairs(prefix)
+	prefix = prompt.SanitizeToolPairs(prefix)
 	branch := make([]messages.Message, 0, len(prefix)+1)
 	insert := 0
 	if len(prefix) > 0 && prefix[0].Role == messages.RoleSystem {

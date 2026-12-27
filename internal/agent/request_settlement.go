@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"ccdp/internal/goal"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
@@ -42,7 +43,7 @@ func (a *Agent) finishRequestAttempt(attempt requestAttempt, result llm.StreamRe
 	if a == nil {
 		return errors.New("agent: nil agent")
 	}
-	tokens, estimated := goalAttemptTokens(attempt.estimatedInput, result)
+	tokens, estimated := goal.AttemptTokens(attempt.estimatedInput, result)
 	if llm.RejectedBeforeExecution(callErr) {
 		tokens, estimated = 0, false
 	}

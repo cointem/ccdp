@@ -14,6 +14,7 @@ import (
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/prompt"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
 	"ccdp/internal/session/replay"
@@ -152,7 +153,7 @@ func TestStepToolUpdatesPersistAndFreeze(t *testing.T) {
 	if update == nil || len(update.Removed) != 1 || len(update.Added) != 0 {
 		t.Fatalf("bad removal: %+v", update)
 	}
-	if strings.Contains(joinSystemBlocks(step.systemBlocks), "# Available tools") {
+	if strings.Contains(prompt.JoinSystemBlocks(step.systemBlocks), "# Available tools") {
 		t.Fatal("mutable catalog remained in base system")
 	}
 	a.releaseStepContext(step)

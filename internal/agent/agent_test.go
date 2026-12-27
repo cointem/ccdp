@@ -19,6 +19,7 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
@@ -438,12 +439,12 @@ func TestImageContentParts(t *testing.T) {
 	if err != nil || len(attachments) != 1 {
 		t.Fatalf("freeze image: attachments=%d err=%v", len(attachments), err)
 	}
-	parts, _, hasImage, err := ag.imageContentPartsForMessage(messages.Message{
+	parts, _, hasImage, err := prompt.ImageLoader(ag.frozenImageBytes).Parts(messages.Message{
 		Role:             messages.RoleUser,
 		Content:          text,
 		ImagesFrozen:     true,
 		ImageAttachments: attachments,
-	}, maxAttachmentBytes)
+	}, prompt.MaxAttachmentBytes)
 	if err != nil || !hasImage {
 		t.Fatalf("expand image: hasImage=%v err=%v", hasImage, err)
 	}
@@ -731,7 +732,10 @@ func TestGenerationSettingsPersistResetAndFreeze(t *testing.T) {
 		t.Fatal("settings not published")
 	}
 	frozen := cloneConfig(ag.services.cfg)
-	req := ag.buildRequestFromConfig(frozen, ag.currentSandbox().Snapshot(), "openai-test", "test", nil, nil)
+	req, buildErr := prompt.Build(frozen, "openai-test", "test", nil, nil, ag.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	if req.ReasoningEffort != "max" || req.Verbosity != "low" {
 		t.Fatal("request lost settings")
 	}
@@ -750,7 +754,10 @@ func TestGenerationSettingsPersistResetAndFreeze(t *testing.T) {
 	if req.ReasoningEffort != "max" {
 		t.Fatal("prepared request mutated")
 	}
-	req = ag.buildRequestFromConfig(restored, ag.currentSandbox().Snapshot(), "openai-test", "test", nil, nil)
+	req, buildErr = prompt.Build(restored, "openai-test", "test", nil, nil, ag.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	body, _ := json.Marshal(req)
 	if req.ReasoningEffort != config.DefaultReasoningEffort {
 		t.Fatalf("reset effort = %q, want built-in default %q", req.ReasoningEffort, config.DefaultReasoningEffort)
@@ -759,7 +766,10 @@ func TestGenerationSettingsPersistResetAndFreeze(t *testing.T) {
 		t.Fatalf("verbosity must stay omitted when unset: %s", body)
 	}
 	restored.ReasoningEffort = "none"
-	req = ag.buildRequestFromConfig(restored, ag.currentSandbox().Snapshot(), "deepseek-test", "test", []messages.Message{{Role: messages.RoleAssistant, Content: "ok", ReasoningContent: "reason"}}, nil)
+	req, buildErr = prompt.Build(restored, "deepseek-test", "test", []messages.Message{{Role: messages.RoleAssistant, Content: "ok", ReasoningContent: "reason"}}, nil, ag.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	if req.Thinking == nil || req.Thinking.Type != "disabled" || req.ReasoningEffort != "" {
 		t.Fatal("DeepSeek none must disable thinking")
 	}

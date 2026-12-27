@@ -224,23 +224,6 @@ func TestRecoveryIdentitiesIncludeSourceSession(t *testing.T) {
 	}
 }
 
-func TestGoalAccountingEstimatesOnlyMissingUsageFields(t *testing.T) {
-	partial := llm.StreamResult{PromptReported: true, PromptTokens: 100, CachedTokens: 20, Text: "partial output with several tokens"}
-	tokens, estimated := goalAttemptTokens(999, partial)
-	if !estimated || tokens <= 80 || tokens >= 999 {
-		t.Fatalf("missing output was omitted or input discarded: tokens=%d estimated=%t", tokens, estimated)
-	}
-	partial.CompletionReported = true
-	tokens, estimated = goalAttemptTokens(999, partial)
-	if estimated || tokens != 80 {
-		t.Fatalf("explicit output zero estimated: tokens=%d estimated=%t", tokens, estimated)
-	}
-	tokens, estimated = goalAttemptTokens(999, llm.StreamResult{PromptReported: true, CompletionReported: true})
-	if estimated || tokens != 0 {
-		t.Fatalf("explicit zeros estimated: tokens=%d estimated=%t", tokens, estimated)
-	}
-}
-
 func TestChildUsageBeforeFirstOwnRequestDoesNotInventUnknownCacheHistory(t *testing.T) {
 	a, p, _ := newJournalAgent(t, true)
 	if err := a.accountSharedAttempt(session.Attempt{AttemptID: "child", SessionID: "child", Usage: session.Usage{InputTokens: 100, OutputTokens: 20, TotalTokens: 120, TurnCount: 1}}); err != nil {

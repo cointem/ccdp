@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 )
 
@@ -181,7 +182,7 @@ func (a *Agent) rewindMessagesCommand(cmd protocol.Command) error {
 	if n > len(candidate) {
 		n = len(candidate)
 	}
-	candidate = sanitizeToolPairs(candidate[:n])
+	candidate = prompt.SanitizeToolPairs(candidate[:n])
 	a.mu.Unlock()
 	if err := a.persistHistoryCommand(candidate, cmd); err != nil {
 		return err

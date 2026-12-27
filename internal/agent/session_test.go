@@ -20,6 +20,7 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -201,7 +202,7 @@ func sessionRepairAssertImage(t *testing.T, a *Agent, message messages.Message, 
 	if err != nil || !bytes.Equal(got, image) {
 		t.Fatalf("frozen image bytes changed: %v", err)
 	}
-	parts, _, found, err := a.imageContentPartsForMessage(message, maxAttachmentBytes)
+	parts, _, found, err := prompt.ImageLoader(a.frozenImageBytes).Parts(message, prompt.MaxAttachmentBytes)
 	if err != nil || !found {
 		t.Fatalf("cannot construct provider image: %v", err)
 	}

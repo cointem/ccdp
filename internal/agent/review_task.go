@@ -23,10 +23,7 @@ import (
 	"ccdp/internal/session"
 )
 
-type reviewFile = review.File
-type reviewCopy = review.Copy
-
-func (a *Agent) openReviewBlobs(ctx context.Context, cmd protocol.Command, r *reviewCopy) (*review.BlobReader, error) {
+func (a *Agent) openReviewBlobs(ctx context.Context, cmd protocol.Command, r *review.Copy) (*review.BlobReader, error) {
 	argv := []string{"git", "cat-file", "--batch"}
 	params := map[string]any{"command": formatExternalCommand(argv)}
 	if err := a.precheckCommand("Bash", params, permissions.KindShell); err != nil {
@@ -61,7 +58,7 @@ func (a *Agent) openReviewBlobs(ctx context.Context, cmd protocol.Command, r *re
 	return review.NewBlobReader(p, in, out), nil
 }
 
-func (a *Agent) populateReviewCopy(ctx context.Context, cmd protocol.Command, r *reviewCopy) error {
+func (a *Agent) populateReviewCopy(ctx context.Context, cmd protocol.Command, r *review.Copy) error {
 	j := review.Job{
 		Copy: r, Workflow: *cmd.Workflow,
 		Git:       func(ctx context.Context, args ...string) ([]byte, error) { return a.codingGit(ctx, cmd.ID, args...) },
@@ -70,7 +67,7 @@ func (a *Agent) populateReviewCopy(ctx context.Context, cmd protocol.Command, r 
 	return j.Prepare(ctx)
 }
 
-func (a *Agent) prepareReviewCopy(ctx context.Context, cmd protocol.Command) (r *reviewCopy, err error) {
+func (a *Agent) prepareReviewCopy(ctx context.Context, cmd protocol.Command) (r *review.Copy, err error) {
 	a.mu.Lock()
 	root := a.services.cfg.Workspace
 	limits := a.services.cfg.Review.Limits()
@@ -89,7 +86,7 @@ func (a *Agent) prepareReviewCopy(ctx context.Context, cmd protocol.Command) (r 
 		os.RemoveAll(dir)
 		return nil, e
 	}
-	r = &reviewCopy{Limits: limits, Dir: dir, Root: root, Policy: policy, Owner: owner, Excluded: map[string]string{}}
+	r = &review.Copy{Limits: limits, Dir: dir, Root: root, Policy: policy, Owner: owner, Excluded: map[string]string{}}
 	ctx = context.WithValue(ctx, reviewSourceKey{}, reviewSource{root, policy})
 	defer func() {
 		if err != nil {
@@ -190,7 +187,7 @@ func (a *Agent) prepareReviewCopy(ctx context.Context, cmd protocol.Command) (r 
 		if len(conflicts) > 0 {
 			return nil, errors.New("resolve index conflicts before review")
 		}
-		r.After = map[string]reviewFile{}
+		r.After = map[string]review.File{}
 		for _, path := range strings.Split(string(listing), "\x00") {
 			if path == "" {
 				continue
@@ -209,7 +206,7 @@ func (a *Agent) prepareReviewCopy(ctx context.Context, cmd protocol.Command) (r 
 			if info.IsDir() {
 				continue
 			}
-			v := reviewFile{Path: path, Mode: gitFileMode("regular", uint32(info.Mode().Perm())), Kind: "regular"}
+			v := review.File{Path: path, Mode: review.GitFileMode("regular", uint32(info.Mode().Perm())), Kind: "regular"}
 			if info.Mode()&os.ModeSymlink != 0 {
 				v.Kind, v.Mode = "symlink", 0
 			} else if !info.Mode().IsRegular() {

@@ -19,6 +19,7 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -415,10 +416,12 @@ func TestTextOnlyModelOmitsImagesWithPlaceholderAndPreservesHistory(t *testing.T
 	history := a.History()
 	a.mu.Lock()
 	cfgCopy := a.services.cfg.Clone()
-	policy := a.services.sandbox.Snapshot()
 	a.mu.Unlock()
 
-	textReq := a.buildRequestFromConfig(cfgCopy, policy, textModel, "sys", history, nil)
+	textReq, buildErr := prompt.Build(cfgCopy, textModel, "sys", history, nil, a.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	sawPlaceholder := false
 	for _, msg := range textReq.Messages {
 		if msg.Role != "user" {
@@ -428,7 +431,7 @@ func TestTextOnlyModelOmitsImagesWithPlaceholderAndPreservesHistory(t *testing.T
 		if !ok {
 			t.Fatalf("text-only model received non-string content: %#v", msg.Content)
 		}
-		if strings.Contains(text, unsupportedImagePlaceholder) && strings.Contains(text, "explain this") {
+		if strings.Contains(text, prompt.UnsupportedImagePlaceholder) && strings.Contains(text, "explain this") {
 			sawPlaceholder = true
 		}
 	}
@@ -437,7 +440,10 @@ func TestTextOnlyModelOmitsImagesWithPlaceholderAndPreservesHistory(t *testing.T
 	}
 
 	// Original frozen image remains intact when switching back to a vision model.
-	visionReq := a.buildRequestFromConfig(cfgCopy, policy, visionModel, "sys", history, nil)
+	visionReq, buildErr := prompt.Build(cfgCopy, visionModel, "sys", history, nil, a.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	sawImage := false
 	for _, msg := range visionReq.Messages {
 		parts, ok := msg.Content.([]llm.ContentPart)
@@ -505,7 +511,7 @@ func TestClipboardInputDurableQueueReplayAndIdentity(t *testing.T) {
 	frozen := resumed.inbox.inputAttachments[pending.ID]
 	resumed.mu.Unlock()
 	msg := messages.Message{Role: messages.RoleUser, Content: pending.Text, ImagesFrozen: true, ImageAttachments: frozen.Attachments}
-	parts, _, hasImage, err := resumed.imageContentPartsForMessage(msg, maxAttachmentBytes)
+	parts, _, hasImage, err := prompt.ImageLoader(resumed.frozenImageBytes).Parts(msg, prompt.MaxAttachmentBytes)
 	if err != nil || !hasImage {
 		t.Fatalf("replay: %v", err)
 	}

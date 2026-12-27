@@ -16,6 +16,7 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
@@ -385,14 +386,14 @@ func TestDefaultPromptBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			schemas, _ := json.Marshal(req.Tools)
-			sys := joinSystemBlocks(req.SystemBlocks)
+			sys := prompt.JoinSystemBlocks(req.SystemBlocks)
 			runtimeTokens := 0
 			for _, message := range step.history {
 				if strings.HasPrefix(message.InternalSource, "runtime_") {
 					runtimeTokens += llm.EstimateTokens(message.Content)
 				}
 			}
-			if cost := estimateToolsTokens(req.Tools) + llm.EstimateTokens(sys) + runtimeTokens; cost > 8000 {
+			if cost := prompt.EstimateToolsTokens(req.Tools) + llm.EstimateTokens(sys) + runtimeTokens; cost > 8000 {
 				t.Errorf("default prompt grew beyond 8000 estimated tokens: %d", cost)
 			}
 			t.Logf("initial_runtime_est_tokens=%d total_input_budget=%+v", runtimeTokens, llm.EstimateRequestBudget(req, 0))
@@ -410,7 +411,7 @@ func TestDefaultPromptBudget(t *testing.T) {
 				}
 			}
 			sort.Slice(sizes, func(i, j int) bool { return sizes[i].Bytes > sizes[j].Bytes })
-			t.Logf("tools=%d schema_json_bytes=%d schema_est_tokens=%d system_bytes=%d system_est_tokens=%d inline_output_schema_bytes=%d largest=%+v", len(req.Tools), len(schemas), estimateToolsTokens(req.Tools), len(sys), llm.EstimateTokens(sys), extra, sizes[:min(8, len(sizes))])
+			t.Logf("tools=%d schema_json_bytes=%d schema_est_tokens=%d system_bytes=%d system_est_tokens=%d inline_output_schema_bytes=%d largest=%+v", len(req.Tools), len(schemas), prompt.EstimateToolsTokens(req.Tools), len(sys), llm.EstimateTokens(sys), extra, sizes[:min(8, len(sizes))])
 		})
 	}
 }

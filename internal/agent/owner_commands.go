@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 )
@@ -177,7 +178,7 @@ func (a *Agent) applySubmitInput(cmd protocol.Command) protocol.Receipt {
 	}
 	for i, img := range input.Images {
 		imageBytes += len(img.Data)
-		if imageBytes > maxAttachmentBytes {
+		if imageBytes > prompt.MaxAttachmentBytes {
 			return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, "images exceed total attachment limit")
 		}
 		path := fmt.Sprintf("ccdp-clipboard:%d", i+1)

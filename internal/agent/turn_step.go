@@ -10,6 +10,7 @@ import (
 	"ccdp/internal/compaction"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sessionview"
 	"ccdp/internal/tooling"
@@ -77,7 +78,7 @@ func (a *Agent) prepareStep(ctx context.Context, state *stepPreparation) (prepar
 		if err != nil {
 			return preparedStep{}, err
 		}
-		if !state.attachmentsChecked && step.cfg.SupportsImagesFor(step.binding.model) && historyAttachmentBytes(step.history) > maxAttachmentBytes {
+		if !state.attachmentsChecked && step.cfg.SupportsImagesFor(step.binding.model) && historyAttachmentBytes(step.history) > prompt.MaxAttachmentBytes {
 			state.attachmentsChecked = true
 			a.releaseStepContext(step)
 			if err := a.compactContextMode(ctx, false); err != nil {
@@ -407,7 +408,7 @@ func (a *Agent) needsContextPreparation(req llm.CompletionRequest, frozen ...ste
 	if threshold <= 0 || threshold > 1 {
 		threshold = .8
 	}
-	return window > 0 && budget.TotalTokens > int(float64(window)*threshold) || attachments > maxAttachmentBytes
+	return window > 0 && budget.TotalTokens > int(float64(window)*threshold) || attachments > prompt.MaxAttachmentBytes
 }
 
 func (a *Agent) cleanedRequestFits(req llm.CompletionRequest, old, cleaned []messages.Message, force bool, step stepRuntime) bool {
@@ -423,7 +424,7 @@ func (a *Agent) cleanedRequestFits(req llm.CompletionRequest, old, cleaned []mes
 			j := next
 			next++
 			if old[j].Role == messages.RoleTool && old[j].ToolCallID == req.Messages[i].ToolCallID {
-				req.Messages[i].Content = renderToolOutput(cleaned[j])
+				req.Messages[i].Content = compaction.RenderToolOutput(cleaned[j])
 				break
 			}
 		}
@@ -436,7 +437,7 @@ func (a *Agent) cleanedRequestFits(req llm.CompletionRequest, old, cleaned []mes
 		threshold = 1
 	}
 	budget := frozenRequestBudget(provider, req, window)
-	return window > 0 && budget.TotalTokens <= int(float64(window)*threshold) && historyAttachmentBytes(cleaned) <= maxAttachmentBytes
+	return window > 0 && budget.TotalTokens <= int(float64(window)*threshold) && historyAttachmentBytes(cleaned) <= prompt.MaxAttachmentBytes
 }
 
 func contextWindowForStep(step stepRuntime) int {
@@ -469,7 +470,7 @@ func frozenRequestBudget(provider llm.Provider, req llm.CompletionRequest, windo
 func (a *Agent) needsCompact() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.contextUsedTokensLocked() > int(float64(a.contextWindowLocked())*a.services.cfg.CompactThreshold) || historyAttachmentBytes(a.historyLocked()) > maxAttachmentBytes
+	return a.contextUsedTokensLocked() > int(float64(a.contextWindowLocked())*a.services.cfg.CompactThreshold) || historyAttachmentBytes(a.historyLocked()) > prompt.MaxAttachmentBytes
 }
 
 // activeModelLocked is the request model, including a fallback binding.

@@ -17,6 +17,7 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -50,7 +51,10 @@ func TestProviderContentSurvivesDurableRequestReconstruction(t *testing.T) {
 	history := messages.Clone([]messages.Message{restored, messages.NewToolResult(original.ToolCalls[0], "contents", false)})
 	cfg := a.configSnapshot()
 	cfg.WireAPI = "anthropic"
-	req := a.buildRequestFromConfig(cfg, a.currentSandbox().Snapshot(), cfg.Model, "test", history, nil)
+	req, buildErr := prompt.Build(cfg, cfg.Model, "test", history, nil, a.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	found := false
 	for _, message := range req.Messages {
 		if message.Role == "assistant" {
@@ -124,7 +128,10 @@ func TestProviderContentAgentResumeAndFork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := resumed.buildRequestFromConfig(cfg, resumed.currentSandbox().Snapshot(), cfg.Model, "resumed", resumed.History(), nil)
+		req, buildErr := prompt.Build(cfg, cfg.Model, "resumed", resumed.History(), nil, resumed.frozenImageBytes)
+		if buildErr != nil {
+			t.Fatal(buildErr)
+		}
 		found := false
 		for _, message := range req.Messages {
 			if len(message.ProviderContent) > 0 {
@@ -144,7 +151,7 @@ func TestProviderContentAgentResumeAndFork(t *testing.T) {
 func TestHistorySanitizerKeepsOpaqueToolRoundPaired(t *testing.T) {
 	raw := []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"plan","signature":"signed"}`), json.RawMessage(`{"type":"tool_use","id":"kept","name":"Read","input":{}}`)}
 	history := []messages.Message{{Role: messages.RoleUser, Content: "complete prefix"}, {Role: messages.RoleAssistant, ProviderWire: "anthropic", ProviderContent: raw, ToolCalls: []messages.ToolCall{{ID: "kept", Name: "Read"}}}}
-	got := sanitizeToolPairs(history)
+	got := prompt.SanitizeToolPairs(history)
 	if len(got) != 3 || got[2].ToolCallID != "kept" || !reflect.DeepEqual(got[1].ProviderContent, raw) {
 		t.Fatalf("sanitizer damaged opaque tool round: %+v", got)
 	}

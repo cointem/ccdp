@@ -10,6 +10,7 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 )
 
@@ -183,7 +184,7 @@ func (a *Agent) reduceContext(ctx context.Context, manual bool, req *llm.Complet
 }
 
 func compactHistorySpans(history []messages.Message, keep, budget int) (head, toSummarize, keptTail []messages.Message, lastTs time.Time, ok bool) {
-	return compaction.SplitHistory(history, keep, budget, maxAttachmentBytes)
+	return compaction.SplitHistory(history, keep, budget, prompt.MaxAttachmentBytes)
 }
 
 // commitCompactionWithOutputs rebuilds history as the leading facts plus a summary user
@@ -341,7 +342,7 @@ func (a *Agent) summarizeWithLimit(ctx context.Context, span []messages.Message,
 		Stream:    true,
 		MaxTokens: intPtr(outputLimit),
 	}
-	applyGenerationRequest(metadata.Config, &req)
+	prompt.ApplyGeneration(metadata.Config, &req)
 	call, err := a.prepareProviderCall(binding, req)
 	if err != nil {
 		return "", err

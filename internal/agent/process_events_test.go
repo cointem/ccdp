@@ -16,6 +16,7 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -608,7 +609,10 @@ func TestContextPreparationCountsWholeRequestAndCanSkipSummary(t *testing.T) {
 		}
 	}
 	cfg := a.configSnapshot()
-	req := a.buildRequestFromConfig(cfg, a.currentSandbox().Snapshot(), cfg.Model, "instructions", a.History(), nil)
+	req, buildErr := prompt.Build(cfg, cfg.Model, "instructions", a.History(), nil, a.frozenImageBytes)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
 	req.MaxTokens = intPtr(512)
 	if !a.needsContextPreparation(req) {
 		t.Fatal("large frozen request not recognized")

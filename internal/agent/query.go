@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"ccdp/internal/config"
+	"ccdp/internal/goal"
 	"ccdp/internal/hooks"
-	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
@@ -60,7 +60,7 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 	var err error
 	switch kind {
 	case protocol.QueryGoal:
-		text = formatGoalReport(snapshot.view.Goal)
+		text = goal.Report(snapshot.view.Goal)
 	case protocol.QueryConfig:
 		text = formatQueryConfig(snapshot)
 	case protocol.QueryDoctor:
@@ -464,22 +464,4 @@ func valueOrEmpty(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-func isDeepSeekModel(cfg config.Config, model string) bool {
-	endpoint, _ := cfg.EndpointFor(model)
-	parsed, _ := url.Parse(endpoint)
-	return strings.HasPrefix(strings.ToLower(cfg.APIModelFor(model)), "deepseek") || (parsed != nil && strings.EqualFold(parsed.Hostname(), "api.deepseek.com"))
-}
-
-func applyGenerationRequest(cfg config.Config, req *llm.CompletionRequest) {
-	req.ReasoningEffort, req.Verbosity = cfg.ReasoningEffortFor(req.Model), cfg.Verbosity
-	req.NativeXHigh = req.ReasoningEffort == "xhigh" && cfg.SupportsReasoningEffort(req.Model, "xhigh")
-	if isDeepSeekModel(cfg, req.Model) && req.ReasoningEffort != "" {
-		req.Thinking = &llm.ThinkingConfig{Type: "enabled"}
-		if req.ReasoningEffort == "none" {
-			req.Thinking.Type = "disabled"
-			req.ReasoningEffort = ""
-		}
-	}
 }

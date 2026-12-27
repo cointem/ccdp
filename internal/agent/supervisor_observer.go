@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/journal"
 	"ccdp/internal/sessionview"
 	"ccdp/internal/supervision"
+	"ccdp/internal/tooling"
 )
 
 type managedClient struct {
@@ -522,19 +522,7 @@ func (s *SessionSupervisor) ReadOutput(ctx context.Context, id protocol.SessionI
 	if offset > int64(len(text)) {
 		return protocol.OutputPage{}, errors.New("offset exceeds output length")
 	}
-	start := int(offset)
-	if start < len(text) && !utf8.RuneStart(text[start]) {
-		return protocol.OutputPage{}, errors.New("offset is not a UTF-8 boundary")
-	}
-	end := min(len(text), start+limit)
-	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	if end == start && start < len(text) {
-		_, n := utf8.DecodeRuneInString(text[start:])
-		end = start + n
-	}
-	return protocol.OutputPage{Text: text[start:end], Next: int64(end), Total: int64(len(text)), More: end < len(text)}, nil
+	return tooling.OutputPage(text, offset, limit)
 }
 
 func committedOutput(e *session.AssistantCommitted, itemID string) (text string, ref *session.BlobRef, found bool) {

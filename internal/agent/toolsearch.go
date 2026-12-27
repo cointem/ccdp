@@ -6,19 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	"ccdp/internal/compaction"
 	"ccdp/internal/config"
-	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
+	"ccdp/internal/tooling"
 	"ccdp/internal/tools"
 	"ccdp/internal/workspace"
 )
@@ -73,61 +70,24 @@ func (t *toolSearchTool) Execute(ctx *tools.Context, args map[string]any) (tools
 			return "", fmt.Errorf("ToolSearch: provide exactly one of name or query")
 		}
 		lease := t.ag.services.registry.Acquire()
-		keywords := toolSearchWords(query)
-		type candidate struct {
-			name            string
-			coverage, score int
+		var allowed map[string]bool
+		if child := t.ag.children.childState; child != nil {
+			allowed = child.allowed
 		}
-		var matches []candidate
-		exact := false
-		for _, n := range lease.Names() {
-			if t.ag.children.childState != nil && t.ag.children.childState.allowed != nil && !t.ag.children.childState.allowed[n] {
-				continue
-			}
-			if strings.EqualFold(n, name) || strings.EqualFold(n, query) {
-				matches = []candidate{{name: n}}
-				exact = true
-				break
-			}
-			if name != "" {
-				continue
-			}
-			definition, _ := lease.Definition(n)
-			if definition.ValidationError() != nil {
-				continue
-			}
-			coverage, score := scoreToolSearch(definition, keywords)
-			if score > 0 {
-				matches = append(matches, candidate{n, coverage, score})
-			}
-		}
+		matches, load := lease.Search(name, query, allowed)
 		if len(matches) == 0 {
 			if name != "" {
 				return fmt.Sprintf("No available tool named %q in this session.", name), nil
 			}
 			return fmt.Sprintf("No available tool matches %q in this session.", query), nil
 		}
-		sort.SliceStable(matches, func(i, j int) bool {
-			if matches[i].coverage != matches[j].coverage {
-				return matches[i].coverage > matches[j].coverage
-			}
-			return matches[i].score > matches[j].score
-		})
-		load := exact || matches[0].coverage == len(keywords) && (len(matches) == 1 || matches[1].coverage < len(keywords))
-		if load {
-			matches = matches[:1]
-		} else {
-			matches = matches[:min(5, len(matches))]
-		}
-
 		var sb strings.Builder
 		if name != "" {
 			fmt.Fprintf(&sb, "Found tool %q:\n\n", name)
 		} else {
 			fmt.Fprintf(&sb, "Tools matching %q:\n\n", query)
 		}
-		for _, m := range matches {
-			n := m.name
+		for _, n := range matches {
 			definition, _ := lease.Definition(n)
 			if err := definition.ValidationError(); err != nil {
 				return "", fmt.Errorf("ToolSearch: %s is unavailable because its schema is invalid: %w", n, err)
@@ -161,55 +121,6 @@ func (t *toolSearchTool) Execute(ctx *tools.Context, args map[string]any) (tools
 		return sb.String(), nil
 	}()
 	return tools.Result{Text: text}, err
-}
-
-func toolSearchWords(s string) map[string]bool {
-	words := make(map[string]bool)
-	for _, word := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		switch word {
-		case "a", "an", "the", "to", "for", "of", "and", "with", "in", "by":
-		default:
-			words[word] = true
-		}
-	}
-	return words
-}
-
-// Require evidence in the name, primary purpose or input fields. Mentions in
-// usage notes (e.g. Read explains Bash paths) are supporting evidence only.
-func scoreToolSearch(def tools.Definition, query map[string]bool) (coverage, score int) {
-	name := toolSearchWords(def.Name)
-	purpose, _, _ := strings.Cut(def.Description, ".")
-	primary := toolSearchWords(purpose)
-	props, _ := def.Parameters["properties"].(map[string]any)
-	for key := range props {
-		if key != "requested_capabilities" {
-			for word := range toolSearchWords(key) {
-				primary[word] = true
-			}
-		}
-	}
-	description := toolSearchWords(def.Description)
-	anchor := false
-	for word := range query {
-		switch {
-		case name[word]:
-			anchor = true
-			score += 5
-		case primary[word]:
-			anchor = true
-			score += 3
-		case description[word]:
-			score++
-		default:
-			continue
-		}
-		coverage++
-	}
-	if !anchor || coverage*2 < len(query) {
-		return 0, 0
-	}
-	return coverage, score
 }
 
 // markDiscovered records that a deferred tool was surfaced via ToolSearch.
@@ -263,10 +174,6 @@ func (a *Agent) semanticNavigate(ctx context.Context, cfg config.Config, sb *san
 	return "", fmt.Errorf("no trusted language server configured for %s; use Rg and Read", filepath.Ext(path))
 }
 
-func renderToolOutput(message messages.Message) string {
-	return compaction.RenderToolOutput(message)
-}
-
 // readOutput grants access only to tool output referenced by this session.
 // Request bodies, images, and another session's blobs are not output IDs.
 func (a *Agent) readOutput(ctx context.Context, outputID string, offset int64, limit int) (protocol.OutputPage, error) {
@@ -309,67 +216,9 @@ func (a *Agent) readOutput(ctx context.Context, outputID string, offset int64, l
 	if err != nil {
 		return protocol.OutputPage{}, err
 	}
-	page, err := outputPage(string(data), 0, limit)
+	page, err := tooling.OutputPage(string(data), 0, limit)
 	page.Next += offset
 	page.Total = ref.Size
 	page.More = page.Next < ref.Size
 	return page, err
-}
-
-func outputPage(text string, offset int64, limit int) (protocol.OutputPage, error) {
-	if offset < 0 || offset > int64(len(text)) {
-		return protocol.OutputPage{}, errors.New("offset is outside output")
-	}
-	if limit <= 0 {
-		limit = 16 << 10
-	}
-	limit = min(limit, 64<<10)
-	start := int(offset)
-	if start < len(text) && !utf8.RuneStart(text[start]) {
-		return protocol.OutputPage{}, errors.New("offset is not a UTF-8 boundary")
-	}
-	end := min(len(text), start+limit)
-	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	if end == start && start < len(text) {
-		_, size := utf8.DecodeRuneInString(text[start:])
-		end += size
-	}
-	return protocol.OutputPage{Text: text[start:end], Next: int64(end), Total: int64(len(text)), More: end < len(text)}, nil
-}
-
-// Output validation retains the full schema in the registry; model-facing
-// descriptions need only field names and types for accessing result.data.
-func outputShape(schema map[string]any) string {
-	kind, _ := schema["type"].(string)
-	switch kind {
-	case "object":
-		properties, ok := schema["properties"].(map[string]any)
-		if !ok {
-			break
-		}
-		fields := make([]string, 0, len(properties))
-		for name, value := range properties {
-			child, ok := value.(map[string]any)
-			if !ok {
-				return encodedShape(schema)
-			}
-			fields = append(fields, name+":"+outputShape(child))
-		}
-		slices.Sort(fields)
-		return "{" + strings.Join(fields, ",") + "}"
-	case "array":
-		if item, ok := schema["items"].(map[string]any); ok {
-			return "[" + outputShape(item) + "]"
-		}
-	case "string", "integer", "number", "boolean", "null":
-		return kind
-	}
-	return encodedShape(schema)
-}
-
-func encodedShape(schema map[string]any) string {
-	data, _ := json.Marshal(schema)
-	return string(data)
 }

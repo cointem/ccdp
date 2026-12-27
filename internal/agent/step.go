@@ -13,6 +13,7 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -90,7 +91,7 @@ func (a *Agent) captureStepOwned() (stepRuntime, error) {
 	step.goalPrompt = a.goalPrompt()
 	step.todoPrompt = a.todoSection()
 	a.mu.Lock()
-	a.toolsTokensEstimate = estimateToolsTokens(step.tools)
+	a.toolsTokensEstimate = prompt.EstimateToolsTokens(step.tools)
 	a.mu.Unlock()
 	a.settingsCommitMu.Unlock()
 	return step, nil
@@ -158,7 +159,7 @@ func (a *Agent) loadStepExternalContext(step *stepRuntime) error {
 	blocked := a.capabilities.capabilityRevoking
 	a.mu.Unlock()
 	if blocked || execution.CheckEnvironment(step.policy) != nil {
-		step.systemBlocks = buildSystemBlocks(step.cfg, step.sessionStartAt, step.sessionID, "", "")
+		step.systemBlocks = prompt.SystemBlocks(step.cfg, step.sessionStartAt, step.sessionID, "", "")
 		step.loadRuntimeContext("", true)
 		return nil
 	}
@@ -177,7 +178,7 @@ func (a *Agent) loadStepExternalContext(step *stepRuntime) error {
 		}
 		step.skillsSection = skillStore.SkillsSection()
 	}
-	step.systemBlocks = buildSystemBlocks(step.cfg, step.sessionStartAt, step.sessionID, step.instructions, step.skillsSection)
+	step.systemBlocks = prompt.SystemBlocks(step.cfg, step.sessionStartAt, step.sessionID, step.instructions, step.skillsSection)
 	memory, inputErr := projectMemorySection(step.cfg)
 	if inputErr != nil {
 		a.releaseStepContext(*step)
@@ -253,37 +254,24 @@ func (e *stepInputError) Unwrap() error {
 	return e.err
 }
 
-// buildRequestForStep forces the request model to the binding captured before
-// context construction.
+// buildRequestForStep also supports best-effort budget estimates. Provider
+// admission uses buildRequestForStepChecked to reject missing frozen images.
 func (a *Agent) buildRequestForStep(step stepRuntime) llm.CompletionRequest {
+	req, _ := a.buildRequestForStepChecked(step)
+	return req
+}
+
+func (a *Agent) buildRequestForStepChecked(step stepRuntime) (llm.CompletionRequest, error) {
 	history := step.history
 	if len(step.contextMessages) > 0 {
 		history = append(append([]messages.Message(nil), history...), step.contextMessages...)
 	}
-	req := a.buildRequestFromConfig(step.cfg, step.policy, step.binding.model, joinSystemBlocks(step.systemBlocks), history, step.tools)
+	req, err := prompt.Build(step.cfg, step.binding.model, prompt.JoinSystemBlocks(step.systemBlocks), history, step.tools, a.frozenImageBytes)
 	req.SystemBlocks = append([]llm.SystemBlock(nil), step.systemBlocks...)
-	return req
-}
-
-// buildRequestForStepChecked verifies every frozen image before constructing a
-// provider request. A canonical input that references a missing/corrupt blob
-// is a durable-integrity failure, not a reason to silently send the markdown
-// marker and pretend the model saw the image.
-func (a *Agent) buildRequestForStepChecked(step stepRuntime) (llm.CompletionRequest, error) {
-	if step.cfg.SupportsImagesFor(step.binding.model) {
-		var imageBytes int64
-		for _, message := range step.history {
-			if message.Role != messages.RoleUser || !message.ImagesFrozen {
-				continue
-			}
-			_, used, _, err := a.imageContentPartsForMessage(message, maxAttachmentBytes-imageBytes)
-			if err != nil {
-				return llm.CompletionRequest{}, &stepInputError{err: fmt.Errorf("frozen input image: %w", err)}
-			}
-			imageBytes += used
-		}
+	if err != nil {
+		return req, &stepInputError{err: fmt.Errorf("frozen input image: %w", err)}
 	}
-	return a.buildRequestForStep(step), nil
+	return req, nil
 }
 
 // toolDefsSnapshotFromLease converts one registry view into provider-neutral wire
@@ -357,7 +345,7 @@ func (a *Agent) toolDefsSnapshotFromLease(lease *tools.Lease) []llm.ToolDef {
 		}
 		if _, codeEnabled := lease.Get("RunCode"); codeEnabled {
 			if def, ok := lease.Definition(name); ok && def.OutputSchema != nil {
-				description += "\nRunCode result.data: " + outputShape(def.OutputSchema)
+				description += "\nRunCode result.data: " + prompt.OutputShape(def.OutputSchema)
 			}
 		}
 		defs = append(defs, llm.ToolDef{Type: "function", Function: llm.FuncDef{

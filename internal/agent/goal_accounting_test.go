@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ccdp/internal/goal"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
@@ -150,8 +151,8 @@ func TestGoalAccountingRecoversNestedChildCompletionOnce(t *testing.T) {
 }
 
 func TestGoalEstimatesToolArgumentsAndPreservesInternalSource(t *testing.T) {
-	base, _ := goalAttemptTokens(10, llm.StreamResult{})
-	withTool, estimated := goalAttemptTokens(10, llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "tool", Function: llm.Function{Name: "Write", Arguments: `{"content":"nontrivial output"}`}}}})
+	base, _ := goal.AttemptTokens(10, llm.StreamResult{})
+	withTool, estimated := goal.AttemptTokens(10, llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "tool", Function: llm.Function{Name: "Write", Arguments: `{"content":"nontrivial output"}`}}}})
 	if !estimated || withTool <= base {
 		t.Fatalf("tool estimate=%d base=%d", withTool, base)
 	}

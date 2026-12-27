@@ -22,6 +22,7 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/prompt"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
@@ -479,7 +480,7 @@ func TestSystemBlockClassification(t *testing.T) {
 	cfg := cloneConfig(ag.services.cfg)
 	cfg.Workspace = t.TempDir()
 
-	blocks := buildSystemBlocks(cfg, time.Now(), "session-x", "PROJECT_RULES_MARKER", "SKILLS_MARKER")
+	blocks := prompt.SystemBlocks(cfg, time.Now(), "session-x", "PROJECT_RULES_MARKER", "SKILLS_MARKER")
 
 	if len(blocks) == 0 {
 		t.Fatal("no system blocks produced")
@@ -682,7 +683,7 @@ func TestHistoryAndSchemasOwnNestedJSON(t *testing.T) {
 	if string(a.conversation.durable.History[0].ProviderContent[0]) != string(original[0].ProviderContent[0]) || a.conversation.durable.History[0].ImageAttachments[0].Data[0] != 3 || nested["typed"].([]map[string]any)[0]["value"] != "before" {
 		t.Fatal("history shares nested mutable storage")
 	}
-	defs := cloneToolDefs([]llm.ToolDef{{Function: llm.FuncDef{Parameters: nested}}})
+	defs := prompt.CloneToolDefs([]llm.ToolDef{{Function: llm.FuncDef{Parameters: nested}}})
 	values := defs[0].Function.Parameters["values"].([]any)[0].(map[string]any)
 	if values["number"] != json.Number("9007199254740993") {
 		t.Fatalf("numeric precision changed: %v", values["number"])
@@ -756,7 +757,7 @@ func TestAttachmentBudgetCompactsShortHistoryAndNextTextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	history := a.History()
-	if historyAttachmentBytes(history) > maxAttachmentBytes {
+	if historyAttachmentBytes(history) > prompt.MaxAttachmentBytes {
 		t.Fatal("compaction left oversized image context")
 	}
 	newest := history[len(history)-1]
@@ -844,7 +845,7 @@ func TestHookContinueFalseStopsDecisionAndObserverBoundaries(t *testing.T) {
 			var calls atomic.Int32
 			provider := &childRuntimeTestProvider{name: "hook-boundary-stop", stream: func(context.Context, llm.CompletionRequest, func(string)) (llm.StreamResult, error) {
 				if calls.Add(1) == 1 {
-					return llm.StreamResult{ToolCalls: wireToolCalls([]messages.ToolCall{{ID: "stop-read", Name: "Read", Arguments: map[string]any{"file_path": "input.txt"}}}), FinishReason: "tool_calls"}, nil
+					return llm.StreamResult{ToolCalls: prompt.WireToolCalls([]messages.ToolCall{{ID: "stop-read", Name: "Read", Arguments: map[string]any{"file_path": "input.txt"}}}), FinishReason: "tool_calls"}, nil
 				}
 				return llm.StreamResult{Text: "should not continue", FinishReason: "stop"}, nil
 			}}

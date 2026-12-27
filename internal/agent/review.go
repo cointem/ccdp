@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,34 +22,11 @@ import (
 	"ccdp/internal/execution"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
+	"ccdp/internal/review"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
 	"ccdp/internal/sessionview"
 )
-
-type ReviewFinding struct {
-	Severity    string `json:"severity"`
-	Title       string `json:"title"`
-	Explanation string `json:"explanation"`
-	Path        string `json:"path"`
-	Side        string `json:"side"`
-	Line        int    `json:"line"`
-	EndLine     int    `json:"end_line"`
-	Evidence    string `json:"evidence"`
-}
-type ReviewReport struct {
-	DurationMs     int64                  `json:"duration_ms,omitempty"`
-	ID             string                 `json:"id"`
-	SnapshotID     string                 `json:"snapshot_id"`
-	BaseSnapshotID string                 `json:"base_snapshot_id"`
-	Scope          string                 `json:"scope"`
-	Status         string                 `json:"status"`
-	Findings       []ReviewFinding        `json:"findings"`
-	Reviewed       []string               `json:"reviewed"`
-	Skipped        []string               `json:"skipped"`
-	Summary        string                 `json:"summary"`
-	Usage          protocol.UsageSnapshot `json:"usage"`
-}
 
 // codingGit preserves stdout bytes (including NUL and trailing newlines) and
 // refuses truncated results. Every invocation uses the existing approval gate.
@@ -125,7 +101,7 @@ func (a *Agent) gitSnapshot(ctx context.Context, id protocol.CommandID, tree str
 			out.Excluded = append(out.Excluded, path+": denied")
 			continue
 		}
-		objects = append(objects, object{path, entry.OID, gitFileMode(entry.Kind, entry.Mode), entry.Kind})
+		objects = append(objects, object{path, entry.OID, review.GitFileMode(entry.Kind, entry.Mode), entry.Kind})
 	}
 	sort.Slice(objects, func(i, j int) bool { return objects[i].path < objects[j].path })
 	for _, object := range objects {
@@ -252,7 +228,7 @@ func (a *Agent) reviewSnapshots(ctx context.Context, cmd protocol.Command) (chan
 		right, e = a.codingState().store.CapturePaths(ctx, root, paths, sb)
 		if e == nil {
 			for path, file := range right.Files {
-				file.Mode = gitFileMode(file.Kind, file.Mode)
+				file.Mode = review.GitFileMode(file.Kind, file.Mode)
 				right.Files[path] = file
 			}
 			right, e = a.codingState().store.SaveSnapshot(right)
@@ -360,7 +336,7 @@ func (a *Agent) readReviews(w *protocol.WorkflowCommand) (string, error) {
 				data, err := os.ReadFile(filepath.Join(dir, row.ReportPath))
 				return string(data), err
 			}
-			var report ReviewReport
+			var report review.Report
 			if e = a.codingState().store.Value(row.ReportHash, &report); e != nil {
 				return "", e
 			}
@@ -525,10 +501,9 @@ func (a *Agent) reviewGitExec(ctx context.Context, id protocol.CommandID, dir st
 }
 
 // gitEntries discovers metadata only; selection and quotas precede blob I/O.
-func (a *Agent) gitEntries(ctx context.Context, id protocol.CommandID, ref string, index bool) (map[string]reviewFile, error) {
-	files := map[string]reviewFile{}
+func (a *Agent) gitEntries(ctx context.Context, id protocol.CommandID, ref string, index bool) (map[string]review.File, error) {
 	if ref == "" && !index {
-		return files, nil
+		return map[string]review.File{}, nil
 	}
 	args := []string{"ls-tree", "-rz", ref}
 	if index {
@@ -538,47 +513,7 @@ func (a *Agent) gitEntries(ctx context.Context, id protocol.CommandID, ref strin
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range bytes.Split(listing, []byte{0}) {
-		if len(row) == 0 {
-			continue
-		}
-		meta, path, ok := strings.Cut(string(row), "\t")
-		fields := strings.Fields(meta)
-		if !ok || len(fields) != 3 {
-			return nil, errors.New("invalid Git entry")
-		}
-		mode, err := strconv.ParseUint(fields[0], 8, 32)
-		if err != nil {
-			return nil, err
-		}
-		oid := fields[2]
-		if index {
-			oid = fields[1]
-			if fields[2] != "0" {
-				return nil, errors.New("resolve index conflicts before review")
-			}
-		}
-		kind := "regular"
-		if mode == 0120000 {
-			kind = "symlink"
-		}
-		if mode == 0160000 {
-			kind = "submodule"
-		}
-		files[path] = reviewFile{Path: path, Kind: kind, Mode: uint32(mode) & 0777, OID: oid}
-	}
-	return files, nil
-}
-
-// gitFileMode is used only for Git comparisons, never local restore snapshots.
-func gitFileMode(kind string, mode uint32) uint32 {
-	if kind != "regular" {
-		return 0
-	}
-	if mode&0100 != 0 {
-		return 0755
-	}
-	return 0644
+	return review.ParseGitEntries(listing, index)
 }
 
 // gitWorktreePaths keeps gitlinks out of regular-file capture. Git output here,
@@ -594,7 +529,7 @@ func (a *Agent) gitWorktreePaths(ctx context.Context, cmd protocol.Command, root
 	}
 	for _, p := range strings.Split(string(other), "\x00") {
 		if p != "" {
-			entries[p] = reviewFile{Path: p, Kind: "regular"}
+			entries[p] = review.File{Path: p, Kind: "regular"}
 		}
 	}
 	paths := make([]string, 0, len(entries))

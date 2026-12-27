@@ -1,38 +1,15 @@
 package agent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"time"
 
-	"ccdp/internal/llm"
+	"ccdp/internal/goal"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 )
-
-// Provider usage is authoritative when present. Persist estimates alongside
-// the attempt, so recovery never needs to reconstruct a partial response.
-func goalAttemptTokens(estimatedInput int, result llm.StreamResult) (int64, bool) {
-	inputReported := result.PromptReported || result.PromptTokens > 0
-	outputReported := result.CompletionReported || result.CompletionTok > 0
-	input := int64(max(0, result.PromptTokens-result.CachedTokens))
-	if !inputReported {
-		input = int64(max(0, estimatedInput))
-	}
-	output := int64(max(0, result.CompletionTok))
-	if !outputReported {
-		encoded, _ := json.Marshal(struct {
-			Text      string         `json:"text,omitempty"`
-			Reasoning string         `json:"reasoning,omitempty"`
-			Tools     []llm.ToolCall `json:"tool_calls,omitempty"`
-		}{result.Text, result.Reasoning, result.ToolCalls})
-		output = int64(llm.EstimateTokens(string(encoded)))
-	}
-	return input + output, !inputReported || !outputReported
-}
 
 // The caller is the session owner. For an owner request the returned event joins
 // AttemptFinished in the same transaction, closing the crash window between
@@ -42,30 +19,21 @@ func (a *Agent) prepareGoalAccountingLocked(manifest session.RequestManifest, at
 		return nil, nil
 	}
 	a.mu.Lock()
-	goal := protocol.CloneGoal(a.conversation.durable.Goal)
+	g := protocol.CloneGoal(a.conversation.durable.Goal)
 	sessionID := a.conversation.sessionID
 	key := manifest.SessionID + ":" + attempt.AttemptID
 	counted := a.conversation.durable.GoalAccountingIDs[key]
 	a.mu.Unlock()
-	if manifest.GoalSessionID != sessionID || goal == nil || goal.ID != manifest.GoalID || counted {
+	if manifest.GoalSessionID != sessionID || g == nil || g.ID != manifest.GoalID || counted {
 		return nil, nil
 	}
 	if manifest.SessionID == "" || attempt.AttemptID == "" || attempt.RequestID != manifest.RequestID {
 		return nil, errors.New("goal accounting request identity mismatch")
 	}
-	if attempt.GoalTokens < 0 || goal.TokensUsed > math.MaxInt64-attempt.GoalTokens || goal.ModelCalls == math.MaxInt || goal.RunModelCalls == math.MaxInt {
-		return nil, errors.New("goal accounting counter overflow")
+	if err := goal.Charge(g, attempt.GoalTokens, attempt.GoalTokensEstimated, time.Now()); err != nil {
+		return nil, err
 	}
-	goal.TokensUsed += attempt.GoalTokens
-	goal.ModelCalls++
-	goal.RunModelCalls++
-	goal.TokensEstimated = goal.TokensEstimated || attempt.GoalTokensEstimated
-	goal.UpdatedAt = time.Now().UTC()
-	if goal.Status == protocol.GoalActive && goal.TokenBudget > 0 && goal.TokensUsed >= goal.TokenBudget {
-		goal.Status = protocol.GoalBudgetLimited
-		goal.Reason = "goal token budget reached"
-	}
-	return &session.GoalChanged{Goal: goal, AccountingID: key}, nil
+	return &session.GoalChanged{Goal: g, AccountingID: key}, nil
 }
 
 // Called only after the accounting event commits, on the session owner.
