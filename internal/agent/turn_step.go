@@ -495,10 +495,6 @@ func (a *Agent) contextWindowLocked() int {
 	return window
 }
 
-func messageAttachmentBytes(message messages.Message) int64 {
-	return compaction.MessageAttachmentBytes(message)
-}
-
 func historyAttachmentBytes(history []messages.Message) int64 {
 	return compaction.HistoryAttachmentBytes(history)
 }

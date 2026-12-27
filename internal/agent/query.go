@@ -72,7 +72,9 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 	case protocol.QueryMCP:
 		text = formatQueryMap(snapshot.mcpTools)
 	case protocol.QueryHooks:
-		text = formatQueryHooks(snapshot.hooks)
+		var data []byte
+		data, err = json.Marshal(buildHooksReport(snapshot.hooks))
+		text = string(data)
 	case protocol.QueryProviders:
 		text = formatQueryProviders(snapshot)
 	case protocol.QuerySkills:
@@ -322,23 +324,12 @@ func countHooks(cfg hooks.Config) int {
 	return total
 }
 
-func formatQueryHooks(cfg hooks.Config) string {
-	total := countHooks(cfg)
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hooks (%d configured; host shell, fail-open)\n", total)
-	if total == 0 {
-		b.WriteString("  (none)\n")
-		b.WriteString("  Configure in ~/.ccdp/config.json (user) or .ccdp/settings.json (project, requires /trust).\n")
-		fmt.Fprintf(&b, "  Events: %s", strings.Join(hooks.ValidEvents, ", "))
-		return b.String()
-	}
+func buildHooksReport(cfg hooks.Config) protocol.HooksReport {
 	seen := make(map[string]bool, len(hooks.ValidEvents))
-	order := make([]string, 0, len(cfg))
+	order := make([]string, 0, len(hooks.ValidEvents)+len(cfg))
 	for _, ev := range hooks.ValidEvents {
-		if len(cfg[ev]) > 0 {
-			order = append(order, ev)
-			seen[ev] = true
-		}
+		order = append(order, ev)
+		seen[ev] = true
 	}
 	var extra []string
 	for ev, specs := range cfg {
@@ -348,24 +339,26 @@ func formatQueryHooks(cfg hooks.Config) string {
 	}
 	sort.Strings(extra)
 	order = append(order, extra...)
+
+	events := make([]protocol.HookEventView, 0, len(order))
 	for _, ev := range order {
 		specs := cfg[ev]
-		fmt.Fprintf(&b, "  %s (%d):\n", ev, len(specs))
+		views := make([]protocol.HookSpecView, 0, len(specs))
 		for _, s := range specs {
-			b.WriteString("    ")
-			if s.Matcher != "" {
-				fmt.Fprintf(&b, "[%s] ", s.Matcher)
-			}
-			if s.Source != "" {
-				fmt.Fprintf(&b, "[%s] ", s.Source)
-			}
-			if s.Timeout > 0 {
-				fmt.Fprintf(&b, "(timeout %ds) ", s.Timeout)
-			}
-			b.WriteString(s.Command + "\n")
+			views = append(views, protocol.HookSpecView{
+				Matcher: s.Matcher,
+				Command: s.Command,
+				Timeout: s.Timeout,
+				Source:  s.Source,
+			})
 		}
+		events = append(events, protocol.HookEventView{
+			Name:        ev,
+			Description: hooks.EventDescription(ev),
+			Hooks:       views,
+		})
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return protocol.HooksReport{Events: events}
 }
 
 func formatQueryMap(values map[string][]string) string {

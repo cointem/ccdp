@@ -69,6 +69,37 @@ var ValidEvents = []string{
 	EventSubagentStart, EventSubagentStop,
 }
 
+// EventDescription returns a concise human-readable description for a hook
+// event (shown in the interactive /hooks browser).
+func EventDescription(event string) string {
+	switch event {
+	case EventUserPromptSubmit:
+		return "Before a user prompt is sent to the model (receives model capability and images)"
+	case EventPreToolUse:
+		return "Before a tool executes (can allow, ask, deny, or block)"
+	case EventPostToolUse:
+		return "After a tool succeeds (can append additionalContext to the result)"
+	case EventPostToolUseFailure:
+		return "After a tool execution fails"
+	case EventPreCompact:
+		return "Before context compaction runs"
+	case EventPostCompact:
+		return "After context compaction completes"
+	case EventStop:
+		return "When a turn is about to finish (can block once to continue)"
+	case EventSessionStart:
+		return "When a session starts or resumes"
+	case EventSessionEnd:
+		return "When a session closes"
+	case EventSubagentStart:
+		return "When a subagent is launched"
+	case EventSubagentStop:
+		return "When a subagent finishes"
+	default:
+		return "Custom lifecycle hook event"
+	}
+}
+
 // ImageInput describes an image attached to a UserPromptSubmit prompt so host
 // hooks (such as local OCR) can inspect the frozen image file directly.
 type ImageInput struct {

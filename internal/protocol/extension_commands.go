@@ -235,6 +235,27 @@ type QueryReport struct {
 	Text     string    `json:"text"`
 }
 
+// HooksReport is the structured JSON payload returned by QueryHooks so UIs can
+// render an interactive hook-event browser without scraping formatted text.
+type HooksReport struct {
+	Events []HookEventView `json:"events"`
+}
+
+// HookEventView describes one lifecycle hook event and its configured handlers.
+type HookEventView struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Hooks       []HookSpecView `json:"hooks,omitempty"`
+}
+
+// HookSpecView describes one configured hook command for display in /hooks.
+type HookSpecView struct {
+	Matcher string `json:"matcher,omitempty"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"`
+	Source  string `json:"source,omitempty"`
+}
+
 type WorkspaceCommand struct {
 	Path string `json:"path"`
 }

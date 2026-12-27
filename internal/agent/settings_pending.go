@@ -261,6 +261,8 @@ func (a *Agent) applySettingsSnapshot(target session.Settings, binding *modelBin
 	}
 	if permChanged || sandboxChanged {
 		a.syncSettingsPolicy(mode, policy)
+	} else if modelChanged {
+		a.syncHookContext()
 	}
 	if modelChanged {
 		a.emit(protocol.EventView{Kind: protocol.EventStateChanged, Text: "model:" + binding.model})

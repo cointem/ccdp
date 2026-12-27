@@ -217,7 +217,7 @@ func (c Catalog) Help() string {
 		b.WriteByte('\n')
 	}
 	b.WriteString("\nCustom commands: markdown files in ~/.ccdp/commands/<name>.md or .ccdp/commands/<name>.md become /name; $ARGUMENTS is replaced by the args.\n")
-	b.WriteString("Keys\n  Enter        send/steer                    ⌥Enter       newline (⌃J also works)\n  Tab          queue message while running; complete when a menu is open\n  ↑/↓          edit multiline input or browse input history\n  Home/End     move within input\n  ⌃C           interrupt agent; press twice when idle to quit\n  ⌘C           native terminal copy\n  trackpad     native history; PgUp/PgDn or ⌃U/⌃D scroll the view\n  ⌃O           read transcript (review details in approval)\n  ⌃A           browse agents\n  Approval     ↑/↓ choose · Enter confirm · Esc later · /pending reopen\n  esc          dismiss or return; interrupt when running\n  /transcript  read full messages and tool output\n  Reader       / search · n next · o raw · c copy · esc return\n")
+	b.WriteString("Keys\n  Enter        send/steer                    ⌥Enter       newline (⌃J also works)\n  Tab          queue message while running; complete when a menu is open\n  ↑/↓          edit multiline input or browse input history\n  Home/End     move within input\n  ⌃C           interrupt agent; press twice when idle to quit\n  ⌘C           native terminal copy\n  trackpad     native history; PgUp/PgDn or ⌃U/⌃D scroll the view\n  ⌃O           read transcript (review details in approval)\n  ⌃A           browse agents\n  Question     Enter answer · Esc cancel\n  Approval     ↑/↓ choose · Enter confirm · Esc later · /pending reopen\n  esc          dismiss or return; interrupt when running\n  /transcript  read full messages and tool output\n  Reader       / search · n next · o raw · c copy · esc return\n")
 	return b.String()
 }
 
@@ -235,7 +235,7 @@ func prefixed(names []string) []string {
 func Default() Catalog {
 	return New([]Entry{
 		{Name: "reconnect", Help: "reattach to session updates without resending commands", Feedback: FeedbackNotice, Busy: BusyAllow},
-		{Name: "pending", Help: "reopen a deferred question or approval", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "pending", Help: "open a pending question or approval", Feedback: FeedbackSelector, Busy: BusyAllow},
 		{Name: "goal", Help: "[objective|edit|pause|resume|clear|budget] manage a persistent goal", Feedback: FeedbackReport, Busy: BusyAllow, Mutation: true},
 		{Name: "tasks", Help: "toggle the current task checklist", Feedback: FeedbackSelector, Busy: BusyAllow},
 		{Name: "agents", Help: "browse child agents, progress and pending approvals", Feedback: FeedbackSelector, Busy: BusyAllow},
@@ -260,7 +260,7 @@ func Default() Catalog {
 		{Name: "reload", Help: "reload .ccdp/settings.json at runtime", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
 		{Name: "providers", Help: "show registered LLM providers", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
 		{Name: "mcp", Help: "show connected MCP servers, tools, resources, prompts", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "hooks", Help: "show configured lifecycle hooks", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "hooks", Help: "browse configured lifecycle hooks", Feedback: FeedbackSelector, Busy: BusyAllow},
 		{Name: "skills", Help: "list available skills", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
 		{Name: "mode", Help: "choose or switch permission mode", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
 		{Name: "model", Help: "choose or switch the active model", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},

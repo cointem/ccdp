@@ -153,6 +153,7 @@ const (
 	selectorRewind    selectorActionKind = "rewind"
 	selectorResume    selectorActionKind = "resume"
 	selectorAgent     selectorActionKind = "agent"
+	selectorHooks     selectorActionKind = "hooks"
 )
 
 type selectorAction struct {

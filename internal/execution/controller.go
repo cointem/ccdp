@@ -331,12 +331,6 @@ func (c *Controller) Protect(policy *sandbox.Sandbox) error {
 	policy.AddRuntimeReadFile(binary)
 	return nil
 }
-func ExecutorBinary(policy *sandbox.Sandbox) (string, error) {
-	if policy == nil || controllerFor(policy.ExecutorID) == nil {
-		return "", fmt.Errorf("execution environment unavailable")
-	}
-	return controllerFor(policy.ExecutorID).Binary()
-}
 
 func (c *Controller) request(ctx context.Context, msg wireMessage) (wireMessage, error) {
 	return c.requestProcess(ctx, msg, nil)

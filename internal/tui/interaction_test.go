@@ -581,10 +581,37 @@ func TestQuestionUIAnswersDoNotUseApproval(t *testing.T) {
 	}
 }
 
-func TestQuestionSnapshotPreservesDraftAndDeferral(t *testing.T) {
+func TestQuestionEscapeCancelsAndReturnsToComposer(t *testing.T) {
+	m := sugModel()
+	m.textarea.SetValue("composer draft")
+	m.setQuestion(uiQuestionRequest())
+	m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.question.input.SetValue("partial answer")
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd == nil {
+		t.Fatal("escape did not cancel the question")
+	}
+	if _, duplicate := m.handleKey(tea.KeyMsg{Type: tea.KeyEsc}); duplicate != nil {
+		t.Fatal("duplicate cancellation")
+	}
+	applyTeaCmd(m, cmd)
+	submits := m.client.(*recordingClient).submits
+	if len(submits) != 1 || submits[0].Type != protocol.CommandAnswerQuestion {
+		t.Fatalf("expected one answer command, got %+v", submits)
+	}
+	if a := submits[0].Answer; a == nil || a.RequestID != "q-1" || !a.Cancelled || len(a.Answers) != 0 {
+		t.Fatalf("expected cancellation without partial answers, got %+v", a)
+	}
+	if m.question != nil || m.textarea.Value() != "composer draft" || !m.composerVisible() {
+		t.Fatal("cancellation did not return to the original composer")
+	}
+}
+
+func TestDisconnectedQuestionPreservesDraftForReconnect(t *testing.T) {
 	m := sugModel()
 	m.setQuestion(uiQuestionRequest())
 	m.question.input.SetValue("draft")
+	m.watchDisconnected = true
 	m.setQuestion(uiQuestionRequest())
 	if m.question.input.Value() != "draft" {
 		t.Fatal("snapshot reset draft")

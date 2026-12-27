@@ -897,13 +897,14 @@ func TestUserPromptSubmitInjectsUserStreamHookContextAndImageFiles(t *testing.T)
 		return llm.StreamResult{Text: "got ocr", FinishReason: "stop"}, nil
 	}}
 	cfg := isolatedTestConfig(t, "hook-prompt-ocr")
-	cfg.Model = "textonly/deepseek"
+	cfg.Model = "textonly/vision"
 	cfg.Providers = map[string]config.ProviderConfig{
 		"textonly": {
 			BaseURL: "https://example.invalid/v1",
 			WireAPI: "responses",
-			Models:  []string{"deepseek"},
+			Models:  []string{"vision", "deepseek"},
 			ModelConfigs: map[string]config.ModelConfig{
+				"vision":   {Input: []string{"text", "image"}},
 				"deepseek": {Input: []string{"text"}},
 			},
 		},
@@ -922,6 +923,7 @@ print(json.dumps({"additionalContext":"OCR bytes=" + str(size) + " supports=" + 
 	}
 	models := plugin.NewModelRegistry()
 	models.Register(provider)
+	models.Route("textonly/vision", provider.Name())
 	models.Route("textonly/deepseek", provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{
 		EffectiveConfigFrozen: true,
@@ -931,6 +933,12 @@ print(json.dumps({"additionalContext":"OCR bytes=" + str(size) + " supports=" + 
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+
+	// Switching models alone must refresh the capabilities sent to prompt hooks.
+	switchModel := protocol.NewSetModel("switch-to-text", protocol.SessionID(a.SessionID()), "textonly/deepseek")
+	if r := submitTestCommand(t, a, switchModel); !r.Applied() {
+		t.Fatalf("switch model: %+v", r)
+	}
 
 	img := inputPNG(t, 42)
 	imgBytes := img.Data
@@ -1077,10 +1085,24 @@ func TestQueryHooksReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Hooks (2 configured; host shell, fail-open)", "PreToolUse (1):", "[Bash|Write] [project] (timeout 30s) ./guard.sh", "Stop (1):", "[user] echo done"} {
-		if !strings.Contains(report.Text, want) {
-			t.Fatalf("QueryHooks report missing %q:\n%s", want, report.Text)
-		}
+	var parsed protocol.HooksReport
+	if err := json.Unmarshal([]byte(report.Text), &parsed); err != nil {
+		t.Fatalf("QueryHooks did not return valid HooksReport JSON: %v\n%s", err, report.Text)
+	}
+	if len(parsed.Events) < len(hooks.ValidEvents) {
+		t.Fatalf("QueryHooks events = %d, want >= %d", len(parsed.Events), len(hooks.ValidEvents))
+	}
+	byName := map[string]protocol.HookEventView{}
+	for _, ev := range parsed.Events {
+		byName[ev.Name] = ev
+	}
+	pre := byName[hooks.EventPreToolUse]
+	if len(pre.Hooks) != 1 || pre.Hooks[0].Matcher != "Bash|Write" || pre.Hooks[0].Source != "project" || pre.Hooks[0].Timeout != 30 || pre.Hooks[0].Command != "./guard.sh" || pre.Description == "" {
+		t.Fatalf("unexpected PreToolUse event view: %+v", pre)
+	}
+	stop := byName[hooks.EventStop]
+	if len(stop.Hooks) != 1 || stop.Hooks[0].Source != "user" || stop.Hooks[0].Command != "echo done" {
+		t.Fatalf("unexpected Stop event view: %+v", stop)
 	}
 	cfgReport, err := a.Query(context.Background(), protocol.QueryConfig)
 	if err != nil {

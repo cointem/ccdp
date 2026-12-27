@@ -113,6 +113,9 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.picker == nil {
 		return m, nil
 	}
+	if m.picker.action.Kind == selectorHooks {
+		return m.handleHooksBrowserKey(msg)
+	}
 	if m.picker.action.Kind == selectorEffort && msg.String() != "enter" && msg.String() != "esc" && msg.String() != "ctrl+c" {
 		return m, m.adjustEffort(msg)
 	}
@@ -262,6 +265,7 @@ type selectorPanel struct {
 	Selector
 	action       selectorAction
 	effortMotion effortMotion
+	hooks        *hooksBrowserState
 	buf          string
 	inline       bool
 }

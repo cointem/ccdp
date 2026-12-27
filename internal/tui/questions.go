@@ -41,15 +41,19 @@ func (m *Model) handleQuestionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if state == nil {
 		return m, nil
 	}
-	if state.pending != "" && msg.String() != "esc" && msg.String() != "ctrl+c" {
+	if state.pending != "" && msg.String() != "ctrl+c" && !(m.watchDisconnected && msg.String() == "esc") {
 		return m, nil
 	}
 	q := state.request.Questions[state.index]
 	state.errorText = ""
 	switch msg.String() {
 	case "esc":
-		state.deferred = true
-		return m, nil
+		if m.watchDisconnected {
+			// Leave the composer accessible for /reconnect without losing the draft.
+			state.deferred = true
+			return m, nil
+		}
+		return m, m.submitQuestion(true)
 	case "ctrl+c":
 		return m, m.requestInterrupt()
 	case "tab":
@@ -156,6 +160,9 @@ func (m *Model) submitQuestion(cancelled bool) tea.Cmd {
 	}
 	cmd := protocol.Command{ID: nextUICommandID(), SessionID: protocol.SessionID(m.sessionID), Type: protocol.CommandAnswerQuestion, Answer: &answer}
 	s.pending = cmd.ID
+	if cancelled {
+		return m.submitCommand(cmd, "question cancelled")
+	}
 	return m.submitCommand(cmd, "answer submitted")
 }
 

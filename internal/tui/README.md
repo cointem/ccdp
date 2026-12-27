@@ -1,8 +1,7 @@
 # TUI architecture
 
-The default CLI uses the migrated TUI through `tui.NewProgram`. There is one
-production renderer and one transcript projection. The implementation stays in
-Go/Bubble Tea; the Codex reference and attribution live in `third_party/codex`.
+The CLI starts the Bubble Tea interface through `tui.NewProgram`. It uses one
+production renderer and one transcript projection.
 
 ## Ownership and data flow
 
@@ -109,7 +108,7 @@ trackpad feel; pyte is not a substitute for those device-level checks.
 
 Markdown file and web links emit validated OSC 8 hyperlinks; relative file targets resolve against the session workspace. Because the transcript enables mouse reporting, the terminal never sees a plain click on a link, so the TUI opens the destination itself (the platform opener, with `file://` targets passed as paths) and reports a failure as a notice; Cmd-click still works where the terminal supports it. Unknown/default reasoning effort is omitted from the footer, and resolved decisions clear their notice on authoritative snapshots.
 
-The managed transcript enables mouse reporting. Each SpawnAgent card opens its own child session; there is no batch Task/group renderer. Esc returns from a child to its parent. Native terminal text selection uses the terminal mouse override (usually Shift-drag).
+The managed transcript enables mouse reporting. Each SpawnAgent card opens its own child session. With an empty composer, Esc returns from a child to its parent. With a draft, press Esc twice within 500 ms to clear text and attachments. Native terminal text selection uses the terminal mouse override (usually Shift-drag).
 
 `NewProgram` repairs SGR mouse reports split across Bubble Tea v1 input reads
 before routing events to any panel or composer. The program-wide filter retains

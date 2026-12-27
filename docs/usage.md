@@ -24,7 +24,7 @@
 | `/transcript`、`/export [path]` | 阅读完整消息和工具输出、导出 Markdown |
 | `/sandbox`、`/permissions`、`/trust` | 查看沙箱、管理权限、授权项目配置 |
 
-运行中按 `Enter` 补充当前任务，按 `Tab` 将消息排到下一轮；命令或文件补全菜单打开时，`Tab` 优先补全。子任务审批会先提示，通过 `/pending` 或 `/agents` 进入处理。
+运行中按 `Enter` 补充当前任务，按 `Tab` 将消息排到下一轮；命令或文件补全菜单打开时，`Tab` 优先补全。提问面板中按 `Esc` 取消整组提问，Agent 收到取消结果后可继续执行。按 `Ctrl+C` 中断整轮任务。子任务审批会先提示，通过 `/pending` 或 `/agents` 进入处理。
 
 普通子任务默认共享当前项目目录，并继承派发时已完成的对话。子 agent 写入的报告和代码可直接在主工作区查看。多个子 agent 同时写代码时，应分配不同文件。需要独立副本时，派发时指定 `workspace=isolated`；需要空白上下文时指定 `context=fresh`。
 
@@ -319,6 +319,29 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 `sse` 连接优先使用 Streamable HTTP，初始化返回 404/405 时回退旧 SSE。`network_authorized` 授权连接服务器，每次工具操作仍受权限检查。MCP 支持工具目录热刷新与断连清理。
 
 Hooks 在宿主环境直接运行（不进 agent 沙箱，便于发系统通知、写全局日志或调用本机工具），用户级与已信任的项目级 Hooks 按事件合并执行，同一配置中可按事件混用简写 `["cmd"]` 与结构化 `[{"matcher": "...", "hooks": [...]}]`。stdin JSON 包含 `session_id`、`cwd`、`permission_mode`、`model`、`model_supports_images`、`hook_event_name`、`message` 等字段（`UserPromptSubmit` 附带冻结图片的 `images[].file_path`，`Stop` 在每轮回复结束时触发并附带 `stop_hook_active`）。stdout 返回统一扁平 JSON，包含 `decision`（`allow`/`ask`/`deny`/`block`）、`reason`、`continue`（`false` 停止循环）、`systemMessage`（向用户展示状态）和 `additionalContext`（工具后置结果追加，或以内部用户上下文注入当轮对话流而不改写顶层 `system`）。只有显式返回 `decision: "deny"/"block"` 或退出码 `2` 才会拦截；脚本异常、超时或输出非法 JSON 统一 fail-open（状态栏提示错误但不阻断流程）。
+
+#### macOS 上为纯文本模型启用 OCR
+
+[macos-ocr.swift](../scripts/hooks/macos-ocr.swift) 使用系统 Vision 在本机识别简体中文和英文。安装 Xcode Command Line Tools 后，在仓库根目录编译一次即可。
+
+```sh
+mkdir -p "$HOME/.ccdp/hooks"
+swiftc -O scripts/hooks/macos-ocr.swift -o "$HOME/.ccdp/hooks/macos-ocr"
+```
+
+将以下配置合并到 `~/.ccdp/config.json`。已有 `UserPromptSubmit` 时，把命令追加到现有列表，保留其他 hook。
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": ["\"$HOME/.ccdp/hooks/macos-ocr\""]
+  }
+}
+```
+
+在目标模型配置中设置 `"input": ["text"]`，重启 CCDP 后用 `/hooks` 检查，再粘贴截图并提问。省略 `input` 或声明支持图片时跳过 OCR。
+
+只有本次提交的图片会被识别，切换模型不会补识别历史图片。识别成功后状态栏会显示一行文字预览。识别文字按图片编号追加到用户上下文，会随请求发送给模型并进入会话历史。无法提取文字时显示图片编号，结果过长时截断并提示，两种情况都不会拦截提交。
 
 </details>
 

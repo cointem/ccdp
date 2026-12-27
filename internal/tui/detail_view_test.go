@@ -295,6 +295,7 @@ func TestTransientPanelsPreserveBaseFrame(t *testing.T) {
 				if name == "question" {
 					m.setQuestion(uiQuestionRequest())
 					m.question.deferred = true
+					m.watchDisconnected = true // Offline Esc closes the panel without resolving the question.
 				}
 				m.items = []historyCell{{kind: "tool", toolID: "tool", toolName: "Bash", text: strings.Repeat("output\n", 50)}, {kind: "thinking", toolID: "thought", text: strings.Repeat("thought\n", 50)}}
 				for i := 0; i < 50; i++ {

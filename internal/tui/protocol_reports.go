@@ -135,6 +135,13 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 	if msg.err != nil {
 		m.addReport(historyCell{kind: "error", text: "query failed: " + msg.err.Error(), reportID: msg.commandID.String()})
 		m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "query failed: " + msg.err.Error(), Sticky: true})
+	} else if msg.report.Kind == protocol.QueryHooks {
+		var report protocol.HooksReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openHooksBrowser(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
 	} else {
 		text := strings.TrimSpace(msg.report.Text)
 		if text == "" {

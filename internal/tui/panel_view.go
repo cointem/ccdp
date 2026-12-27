@@ -15,6 +15,9 @@ func (m *Model) renderInlineSurface() string {
 		return truncateDisplay(fmt.Sprintf("%s · %d/%d %s", sanitizeANSI(m.picker.Title),
 			m.picker.Index+1, len(m.picker.Options), sanitizeANSI(m.picker.Options[m.picker.Index].Label)), max(1, m.width-2))
 	}
+	if m.picker.action.Kind == selectorHooks {
+		return m.renderHooksBrowser()
+	}
 	if m.picker.action.Kind == selectorEffort {
 		return m.renderEffortSelector()
 	}
@@ -271,9 +274,9 @@ func (m *Model) renderQuestionInline() string {
 
 func questionHints(width int) []string {
 	if width < 34 {
-		return []string{"↑↓ choose · space select", "tab text · enter · esc"}
+		return []string{"↑↓ choose · space select", "tab text · enter · esc cancel"}
 	}
-	return wrapDisplay("↑↓ choose · Space select · Tab text · Enter next · Esc later", width)
+	return wrapDisplay("↑↓ choose · Space select · Tab text · Enter next · Esc cancel", width)
 }
 
 func (m *Model) pickerVisibleRows() int {
