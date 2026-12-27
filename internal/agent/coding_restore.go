@@ -13,7 +13,6 @@ import (
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
-	"ccdp/internal/workspace"
 )
 
 func (a *Agent) runRestore(ctx context.Context, cmd protocol.Command) (string, error) {
@@ -226,7 +225,6 @@ func (a *Agent) runRestore(ctx context.Context, cmd protocol.Command) (string, e
 	if a.services.resources != nil {
 		a.services.resources.Files.Clear()
 	}
-	workspace.Invalidate(binding.Plan.Root)
 	a.emit(protocol.EventView{Kind: protocol.EventStateChanged, Text: "restored " + binding.Mode + " to " + binding.Point.ID})
 	a.publishState()
 	return "restored " + binding.Mode + " to " + binding.Point.ID, nil

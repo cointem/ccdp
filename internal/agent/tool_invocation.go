@@ -23,7 +23,6 @@ import (
 	"ccdp/internal/skills"
 	"ccdp/internal/tooling"
 	"ccdp/internal/tools"
-	"ccdp/internal/workspace"
 )
 
 // hardAdmitTool resolves the frozen tool implementation and applies the
@@ -242,12 +241,6 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 		status = err.Error()
 	}
 	a.logv("tool %s %s in %s", tc.Name, status, elapsed)
-
-	// Invalidate the workspace model after anything that may have changed files.
-	switch invocationKind(tool, tc.Arguments) {
-	case permissions.KindWrite, permissions.KindShell, permissions.KindProcess, permissions.KindProcessStop, permissions.KindUnknown:
-		workspace.Invalidate(cfg.Workspace)
-	}
 
 	if err != nil {
 		raw := fmt.Sprintf("%s failed after %s: %v", tc.Name, elapsed, err)

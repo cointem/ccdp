@@ -15,7 +15,6 @@ import (
 	"ccdp/internal/atomicfile"
 	"ccdp/internal/fsops"
 	"ccdp/internal/sandbox"
-	"ccdp/internal/workspace"
 )
 
 type applyStep struct {
@@ -320,6 +319,5 @@ func (s *Store) ApplyWithRecorder(ctx context.Context, p Plan, policy *sandbox.S
 	}
 	j.Status = "completed"
 	err = s.save("transactions", p.ID, j)
-	workspace.Invalidate(root)
 	return j, err
 }

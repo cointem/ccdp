@@ -26,7 +26,6 @@ import (
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
-	"ccdp/internal/workspace"
 )
 
 // TestTurnDoneIsAnIdleBoundary uses the typed terminal update itself as the
@@ -463,10 +462,9 @@ func TestPreparedStepRequestDoesNotReloadMutablePromptInputs(t *testing.T) {
 	}
 	defer a.releaseStepContext(step)
 	before := a.buildRequestForStep(step)
-	if err := os.WriteFile(filepath.Join(step.cfg.Workspace, "AFTER_STEP_MARKER.go"), []byte("package changed"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(step.cfg.Workspace, "AGENTS.md"), []byte("changed project instructions"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	workspace.Invalidate(step.cfg.Workspace)
 	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "changed query"}); err != nil {
 		t.Fatal(err)
 	}
@@ -520,17 +518,13 @@ func TestSystemBlockClassification(t *testing.T) {
 	}
 }
 
-func TestRuntimeContextPreservesRequestPrefixAndRepositoryQuery(t *testing.T) {
+func TestRuntimeContextPreservesRequestPrefixWithoutFileInventory(t *testing.T) {
 	a := newAgentForTest(t)
 	defer a.Close()
-	cfg := cloneConfig(a.services.cfg)
-	for i := 0; i < 122; i++ {
-		if err := os.WriteFile(filepath.Join(cfg.Workspace, fmt.Sprintf("file%03d.go", i)), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(a.configSnapshot().Workspace, "unrequested_marker.go"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
-	workspace.Invalidate(cfg.Workspace)
-	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "file120"}); err != nil {
+	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "first query"}); err != nil {
 		t.Fatal(err)
 	}
 	take := func() stepRuntime {
@@ -543,22 +537,19 @@ func TestRuntimeContextPreservesRequestPrefixAndRepositoryQuery(t *testing.T) {
 	}
 	first := take()
 	before := a.buildRequestForStep(first)
-	if wire := fmt.Sprint(before.Messages); !strings.Contains(wire, "Permission mode:") || !strings.Contains(wire, "# Repository layout") {
-		t.Fatal("model request lost runtime context")
+	if wire := fmt.Sprint(before.Messages); !strings.Contains(wire, "Permission mode:") || strings.Contains(wire, "unrequested_marker.go") {
+		t.Fatal("expected access context without workspace filenames")
 	}
 	visible, _ := a.transcript.Snapshot()
-	if len(visible) != 1 || visible[0].Kind != "user" || visible[0].Text != "file120" {
+	if len(visible) != 1 || visible[0].Kind != "user" || visible[0].Text != "first query" {
 		t.Fatalf("runtime context leaked into the conversation: %+v", visible)
 	}
 	if len(first.contextMessages) != 0 {
 		t.Fatal("normal step left uncommitted context")
 	}
-	// Runtime results and invalidated file inventories do not change the task
-	// query or move context ahead of the cached conversation.
-	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, InternalSource: "process_completion", Content: "file121"}); err != nil {
+	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, InternalSource: "process_completion", Content: "follow-up"}); err != nil {
 		t.Fatal(err)
 	}
-	workspace.Invalidate(cfg.Workspace)
 	second := take()
 	after := a.buildRequestForStep(second)
 	if !reflect.DeepEqual(before.SystemBlocks, after.SystemBlocks) || !reflect.DeepEqual(before.Messages, after.Messages[:len(before.Messages)]) {
@@ -567,28 +558,23 @@ func TestRuntimeContextPreservesRequestPrefixAndRepositoryQuery(t *testing.T) {
 	if len(second.history) != len(first.history)+1 {
 		t.Fatal("unchanged context was appended again")
 	}
-	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "file121"}); err != nil {
+	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: "follow-up"}); err != nil {
 		t.Fatal(err)
 	}
 	third := take()
-	var maps []messages.Message
-	for _, m := range third.history {
-		if m.InternalSource == "runtime_repository" {
-			maps = append(maps, m)
-		}
-	}
-	if len(maps) != 2 || maps[0].ContextKey == maps[1].ContextKey || maps[0].Content == maps[1].Content {
-		t.Fatalf("new user query did not append a new relevant map: %+v", maps)
+	if len(third.history) != len(second.history)+1 || strings.Contains(fmt.Sprint(a.buildRequestForStep(third).Messages), "unrequested_marker.go") {
+		t.Fatal("follow-up appended unexpected context or disclosed a workspace filename")
 	}
 	if !reflect.DeepEqual(first.systemBlocks, third.systemBlocks) {
 		t.Fatal("user query changed system prefix")
 	}
-	encoded, err := session.EncodeMessage(maps[1])
+	contextMessage := first.history[len(first.history)-1]
+	encoded, err := session.EncodeMessage(contextMessage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	decoded, err := session.DecodeMessage(encoded)
-	if err != nil || !reflect.DeepEqual(maps[1], decoded) {
+	if err != nil || !reflect.DeepEqual(contextMessage, decoded) {
 		t.Fatal("runtime context identity lost during replay", err)
 	}
 }
@@ -619,7 +605,7 @@ func TestContextSnapshotDoesNotAppendRuntimeHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(step.contextMessages) == 0 || !strings.Contains(fmt.Sprint(req.Messages), "# Repository layout") {
+	if len(step.contextMessages) == 0 || !strings.Contains(fmt.Sprint(req.Messages), "Permission mode:") {
 		t.Fatal("compaction preview lacks runtime context")
 	}
 	if !reflect.DeepEqual(before, a.History()) {

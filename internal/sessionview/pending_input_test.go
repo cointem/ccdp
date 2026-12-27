@@ -67,7 +67,7 @@ func TestRuntimeContextStaysOutOfVisibleTranscript(t *testing.T) {
 	var messages []session.Message
 	var facts []session.Event
 	for _, input := range []struct{ id, source string }{
-		{"user", ""}, {"access", "runtime_access"}, {"repository", "runtime_repository"}, {"answer", ""},
+		{"user", ""}, {"access", "runtime_access"}, {"memory", "runtime_memory"}, {"answer", ""},
 	} {
 		message := session.Message{MessageID: input.id, Role: "user", InternalSource: input.source,
 			Content: []session.ContentBlock{{Kind: session.ContentText, Text: `<runtime_context section="access">example</runtime_context>`}}}

@@ -12,7 +12,6 @@ import (
 	"ccdp/internal/sessionview"
 	"ccdp/internal/tooling"
 	"ccdp/internal/tools"
-	"ccdp/internal/workspace"
 )
 
 type processFactRequested struct {
@@ -36,9 +35,6 @@ func (a *Agent) bindProcessEvents(ctx *tools.Context, tc messages.ToolCall, jour
 		a.emit(protocol.EventView{Kind: protocol.EventToolProgress, TurnID: protocol.TurnID(journal.turnID), StepID: protocol.StepID(journal.stepID), Tool: &protocol.ToolView{Progress: &progress, ID: protocol.CallID(tc.ID), Name: tc.Name, Status: "running", Output: output, ParentCallID: protocol.CallID(tc.ParentCallID), ChildIndex: tc.ChildIndex}})
 	}
 	ctx.ProcessEvent = func(fact protocol.ProcessEvent) (string, error) {
-		if fact.Kind == "finished" {
-			workspace.Invalidate(ctx.WorkingDir)
-		}
 		request := processFactRequested{fact: fact, result: make(chan processFactResult, 1)}
 
 		a.ensureRun()

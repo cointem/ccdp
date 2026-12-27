@@ -272,7 +272,6 @@ func (a *Agent) recordCodingWriteContent(path string, knownBefore []byte) (func(
 			return e
 		}
 		_, e = a.commitAuxiliary(m.ID+"-after", m)
-		workspace.Invalidate(root)
 		return e
 	}, nil
 }

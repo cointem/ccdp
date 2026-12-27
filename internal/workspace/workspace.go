@@ -1,10 +1,4 @@
-// Package workspace builds a model of the user's working directory: it
-// detects the enclosing git repository, honors .gitignore files, and produces
-// a compact "repo map" (a file inventory) that is injected into the system
-// prompt so the model can plan tool calls without blind globbing.
-//
-// This mirrors Codex's workspace awareness and Claude Code's repo-map
-// feature, adapted to a lightweight, dependency-free implementation.
+// Package workspace discovers project instructions and inventories workspace files.
 package workspace
 
 import (
@@ -16,8 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"ccdp/internal/fsops"
 )
@@ -38,7 +30,6 @@ type Info struct {
 	GitRoot   string  // absolute repo root (== Root when not a git repo)
 	Branch    string  // current branch, empty when not a git repo
 	FileCount int     // number of tracked/visible files
-	TotalSize int64   // total bytes of visible files
 	Ignored   int     // files skipped via .gitignore / rules
 	Files     []Entry // visible files, sorted by relative path
 	Truncated bool    // inventory reached its bound
@@ -46,41 +37,8 @@ type Info struct {
 
 // Entry is one visible file in the workspace.
 type Entry struct {
-	RelPath  string // path relative to Root, using forward slashes
-	Size     int64
-	IsDir    bool
-	Language string
-}
-
-// LangByExt maps common extensions to display labels.
-var LangByExt = map[string]string{
-	".go": "go", ".rs": "rust", ".py": "python", ".js": "js", ".ts": "ts",
-	".tsx": "tsx", ".jsx": "jsx", ".java": "java", ".c": "c", ".h": "c",
-	".cpp": "cpp", ".hpp": "cpp", ".cc": "cpp", ".cs": "csharp", ".rb": "ruby",
-	".php": "php", ".swift": "swift", ".kt": "kotlin", ".kts": "kotlin",
-	".sh": "shell", ".bash": "shell", ".zsh": "shell", ".ps1": "powershell",
-	".md": "markdown", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
-	".toml": "toml", ".xml": "xml", ".html": "html", ".css": "css",
-	".scss": "scss", ".sql": "sql", ".dockerfile": "docker", ".tf": "terraform",
-	".proto": "proto", ".lua": "lua", ".pl": "perl", ".r": "r",
-	".zig": "zig", ".dart": "dart", ".ex": "elixir", ".exs": "elixir",
-	".hs": "haskell", ".ml": "ocaml", ".sol": "solidity",
-}
-
-// langOf guesses a language label from a file name.
-func langOf(name string) string {
-	base := strings.ToLower(filepath.Base(name))
-	if base == "dockerfile" {
-		return "docker"
-	}
-	if strings.HasPrefix(base, "makefile") {
-		return "make"
-	}
-	ext := filepath.Ext(name)
-	if l, ok := LangByExt[ext]; ok {
-		return l
-	}
-	return ""
+	RelPath string // path relative to Root, using forward slashes
+	IsDir   bool
 }
 
 // Scan walks the workspace and returns a model of it. maxFiles caps the
@@ -205,13 +163,6 @@ func ScanContext(ctx context.Context, root string, maxFiles int) (*Info, error) 
 			RelPath: rel,
 			IsDir:   d.IsDir(),
 		}
-		if !d.IsDir() {
-			if fi, ferr := d.Info(); ferr == nil {
-				e.Size = fi.Size()
-				info.TotalSize += fi.Size()
-			}
-			e.Language = langOf(d.Name())
-		}
 		info.Files = append(info.Files, e)
 		return nil
 	})
@@ -278,110 +229,6 @@ func currentBranch(repo string) string {
 		return rest
 	}
 	return line // detached HEAD → commit hash
-}
-
-// RepoMap renders a compact file inventory suitable for a system prompt.
-// It groups files by top-level directory and annotates languages.
-func (i *Info) RepoMap(maxEntries int) string {
-	if i == nil {
-		return ""
-	}
-	if maxEntries <= 0 {
-		maxEntries = 200
-	}
-
-	var sb strings.Builder
-	sb.WriteString("Workspace files")
-	if i.IsGitRepo {
-		fmt.Fprintf(&sb, " (git branch %s)", i.Branch)
-	}
-	sb.WriteString(":\n")
-
-	shown := 0
-	var lastDir string
-	for _, f := range i.Files {
-		if f.IsDir {
-			continue
-		}
-		if shown >= maxEntries {
-			fmt.Fprintf(&sb, "… and %d more files\n", i.FileCount-shown)
-			break
-		}
-		shown++
-
-		dir, base := filepath.Split(f.RelPath)
-		dir = strings.TrimSuffix(dir, "/")
-		if dir != lastDir {
-			if lastDir != "" {
-				sb.WriteString("\n")
-			}
-			if dir == "" {
-				dir = "."
-			}
-			fmt.Fprintf(&sb, "  %s/\n", dir)
-			lastDir = dir
-		}
-		size := ""
-		if f.Size >= 1<<20 {
-			size = fmt.Sprintf(" (%.1f MB)", float64(f.Size)/(1<<20))
-		} else if f.Size >= 1<<10 {
-			size = fmt.Sprintf(" (%d KB)", f.Size>>10)
-		}
-		lang := ""
-		if f.Language != "" {
-			lang = "  [" + f.Language + "]"
-		}
-		fmt.Fprintf(&sb, "    %s%s%s\n", base, lang, size)
-	}
-	if shown == 0 {
-		sb.WriteString("  (empty)\n")
-	}
-	return sb.String()
-}
-
-// Rel returns the forward-slash path of an absolute path relative to Root.
-func (i *Info) Rel(abs string) string {
-	rel, err := filepath.Rel(i.Root, abs)
-	if err != nil {
-		return abs
-	}
-	return filepath.ToSlash(rel)
-}
-
-// cache guards a per-workspace Info so repeated prompts don't rescan.
-var cache sync.Map // root → cachedInfo
-type cachedInfo struct {
-	info *Info
-	at   time.Time
-}
-
-// CachedScan returns a cached Info for root, rescanning if force is true.
-func CachedScan(root string, force bool) (*Info, error) {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-	if !force {
-		if v, ok := cache.Load(abs); ok {
-			entry := v.(cachedInfo)
-			if time.Since(entry.at) < 30*time.Second {
-				return entry.info, nil
-			}
-		}
-	}
-	info, err := Scan(abs, 20000)
-	if err != nil {
-		return nil, err
-	}
-	cache.Store(abs, cachedInfo{info, time.Now()})
-	return info, nil
-}
-
-// Invalidate removes the cached model for root (e.g. after file changes).
-func Invalidate(root string) {
-	if abs, err := filepath.Abs(root); err == nil {
-		cache.Delete(abs)
-	}
 }
 
 // InstructionFile is the project-level agent instructions file (AGENTS.md),

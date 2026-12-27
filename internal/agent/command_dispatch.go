@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,7 +9,6 @@ import (
 
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
-	"ccdp/internal/workspace"
 )
 
 func (a *Agent) applyCommand(cmd protocol.Command) protocol.Receipt {
@@ -312,20 +309,14 @@ func (a *Agent) applyTrustProjectCommand(cmd protocol.Command) protocol.Receipt 
 
 // Runtime sections are immutable history entries. Only a changed section is
 // appended, preserving the complete previous request as a cacheable prefix.
-// A repository snapshot belongs to a real user input and a read policy, not to
-// tool completions or goal continuation messages.
 func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
 	previous := make(map[string]messages.Message)
-	var input messages.Message
 	for i := len(step.history) - 1; i >= 0; i-- {
 		m := step.history[i]
 		if strings.HasPrefix(m.InternalSource, "runtime_") {
 			if _, seen := previous[m.InternalSource]; !seen {
 				previous[m.InternalSource] = m
 			}
-		}
-		if input.Role == "" && m.Role == messages.RoleUser && m.InternalSource == "" {
-			input = m
 		}
 	}
 	add := func(section, key, value string) {
@@ -352,25 +343,6 @@ func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
 		access += "\nProject execution is unavailable pending environment cleanup. Conversation, saved outputs, diagnostics and process cleanup remain available. Do not retry project operations or request broader access."
 	}
 	add("access", "", access)
-	if !blocked {
-		policy := step.policy
-		// Runtime paths and scratch revisions do not affect repository visibility.
-		scope, _ := json.Marshal(struct {
-			Workspace, InputID, Query                          string
-			Denied, Private, Credentials, ReadOnly, Additional []string
-		}{step.cfg.Workspace, input.ID, input.Content, policy.DisallowedDirs, policy.PrivateRoots,
-			policy.CredentialDirs, policy.ReadOnlyDirs, policy.AdditionalDirs})
-		key := fmt.Sprintf("%x", sha256.Sum256(scope))
-		if previous["runtime_repository"].ContextKey != key {
-			if info, err := workspace.CachedScan(step.cfg.Workspace, false); err == nil && info != nil {
-				layout := info.RelevantRepoMap(120, input.Content, func(path string) bool {
-					_, err := policy.ResolveRead(filepath.Join(step.cfg.Workspace, path))
-					return err == nil
-				})
-				add("repository", key, "# Repository layout\nSnapshot at this input boundary; use Glob/LS/Rg for current paths and contents.\n"+layout)
-			}
-		}
-	}
 	add("memory", "", memory)
 	add("todo", "", step.todoPrompt)
 	add("goal", "", step.goalPrompt)

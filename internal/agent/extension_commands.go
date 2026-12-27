@@ -313,9 +313,6 @@ func (a *Agent) applyWorkflowCommand(cmd protocol.Command) protocol.Receipt {
 			root := a.services.cfg.Workspace
 			policy := a.services.sandbox.Snapshot()
 			a.mu.Unlock()
-			if cmd.Workflow.Action == "refresh" {
-				workspace.Invalidate(root)
-			}
 			paths, err := workspace.Inventory(ctx, root, policy)
 			if err != nil {
 				return "", err

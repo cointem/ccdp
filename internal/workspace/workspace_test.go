@@ -40,7 +40,7 @@ func TestGitignoreMatch(t *testing.T) {
 	}
 }
 
-func TestScanAndRepoMap(t *testing.T) {
+func TestScanVisibleFiles(t *testing.T) {
 	dir := t.TempDir()
 	must := func(err error) {
 		t.Helper()
@@ -68,21 +68,16 @@ func TestScanAndRepoMap(t *testing.T) {
 		t.Fatalf("FileCount = %d, want 4 (nested node_modules ignored)", info.FileCount)
 	}
 
-	// Ensure the repo map lists all visible files (grouped by directory).
-	rm := info.RepoMap(100)
-	for _, want := range []string{"main.go", "util.go", "README.md", "src/"} {
-		if !contains(rm, want) {
-			t.Errorf("repo map missing %q\n%s", want, rm)
+	files := map[string]bool{}
+	for _, entry := range info.Files {
+		if !entry.IsDir {
+			files[entry.RelPath] = true
 		}
 	}
-	if contains(rm, "node_modules") {
-		t.Errorf("repo map should exclude node_modules\n%s", rm)
-	}
-	if contains(rm, "deep.js") {
-		t.Errorf("repo map should exclude nested node_modules\n%s", rm)
-	}
-	if !contains(rm, "keep.go") {
-		t.Errorf("repo map lost non-skipped nested source\n%s", rm)
+	for _, want := range []string{"main.go", "src/util.go", "README.md", "packages/app/src/keep.go"} {
+		if !files[want] {
+			t.Errorf("missing visible file %q", want)
+		}
 	}
 }
 
@@ -107,19 +102,6 @@ func TestDetectGit(t *testing.T) {
 	if !isRepo || filepath.Clean(root) != filepath.Clean(dir) || branch != "feature" {
 		t.Errorf("detectGit = (%s, %v, %q), want (%s, true, feature)", root, isRepo, branch, dir)
 	}
-}
-
-func contains(s, sub string) bool {
-	return len(s) >= len(sub) && (s == sub || len(s) > 0 && indexOf(s, sub) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }
 
 func TestLoadInstructionsIncludesUserLevel(t *testing.T) {
@@ -239,5 +221,41 @@ func TestLoadInstructionsCheckedSurfacesMissingRoot(t *testing.T) {
 	_, err := LoadInstructionsChecked(root, sandbox.New(root).ResolveRead)
 	if err == nil || !strings.Contains(err.Error(), "stat root") {
 		t.Fatalf("missing root error = %v, want stat-root error", err)
+	}
+}
+
+func TestBoundedScanLoadsOnlyApplicableGitignores(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		".git/HEAD": "ref: refs/heads/test", ".gitignore": "*.log\n",
+		"src/.gitignore": "!keep.log\n*.tmp\n", "src/keep.log": "keep",
+		"src/hide.log": "hide", "src/hide.tmp": "hide", "src/main.go": "package src",
+		"unvisited/.gitignore": "*.go\n", "unvisited/hide.go": "hide",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{root, filepath.Join(root, "src")} {
+		info, err := Scan(dir, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, entry := range info.Files {
+			paths = append(paths, entry.RelPath)
+		}
+		text := strings.Join(paths, "\n")
+		if !strings.Contains(text, "keep.log") || !strings.Contains(text, "main.go") || strings.Contains(text, "hide.") {
+			t.Fatalf("nested/ancestor ignore precedence lost: %s", text)
+		}
+	}
+	info, err := Scan(root, 2)
+	if err != nil || !info.Truncated || len(info.Files) != 2 {
+		t.Fatalf("unbounded inventory: %+v %v", info, err)
 	}
 }
