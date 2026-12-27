@@ -395,6 +395,9 @@ func (a *Agent) runHookWithJournal(ctx context.Context, stage string, run func(c
 		a.markPersistenceFailure(err)
 		return hooks.Output{Decision: hooks.DecisionDeny, Reason: "hook result was not durably recorded: " + err.Error()}
 	}
+	if out.Decision == hooks.DecisionNone && out.Reason != "" && (out.Continue == nil || *out.Continue) {
+		a.emitStatus("%s", out.Reason)
+	}
 	// A false continuation is a sticky stop verdict, separate from the tool's
 	// approval decision. Stop the live turn only after its hook fact is durable.
 	if out.Continue != nil && !*out.Continue && stage != hooks.EventUserPromptSubmit {

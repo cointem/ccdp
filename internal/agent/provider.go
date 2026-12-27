@@ -48,6 +48,7 @@ func httpProviderFor(cfg config.Config, model string, binding plugin.HTTPBinding
 		APIModel:        cfg.APIModelFor(model),
 		ContextWindow:   cfg.ContextWindow,
 		MaxOutputTokens: cfg.MaxOutputTokensFor(model),
+		Images:          config.BoolPtr(cfg.SupportsImagesFor(model)),
 		Timeout:         10 * time.Minute,
 		// The runtime journals one RequestPrepared/AttemptFinished pair around
 		// each provider call. Keep HTTP retry decisions at that boundary so a
@@ -133,10 +134,10 @@ func resolveProviderForModel(cfg config.Config, models *plugin.ModelRegistry, mo
 	return resolvedRoute{client: p, endpoint: binding.Endpoint, routeKind: "http", wire: binding.Wire, providerID: resolved.ID}, nil
 }
 
-// Recreate generated adapters when configured budgets change, including increases.
+// Recreate generated adapters when configured budgets or modalities change.
 func httpCapsMatch(cfg config.Config, model string, p llm.Provider) bool {
 	caps, ok := llm.ProviderCapabilitiesOf(p)
-	return ok && caps.ContextWindow == cfg.ContextWindow && caps.MaxOutputTokens == cfg.MaxOutputTokensFor(model)
+	return ok && caps.ContextWindow == cfg.ContextWindow && caps.MaxOutputTokens == cfg.MaxOutputTokensFor(model) && caps.Images == cfg.SupportsImagesFor(model)
 }
 
 // operatorCapsProvider is the small adapter used for explicit plugin routes.

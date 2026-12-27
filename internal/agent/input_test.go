@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/plugin"
@@ -381,6 +382,77 @@ func TestClipboardInputReachesProviderAsImage(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("provider did not receive exact image bytes")
+	}
+}
+
+func TestTextOnlyModelOmitsImagesWithPlaceholderAndPreservesHistory(t *testing.T) {
+	provider := &formalCompletionProvider{}
+	a, _ := formalCompletionAgent(t, provider)
+	a.mu.Lock()
+	textModel := "test/text-only"
+	visionModel := a.services.cfg.Model
+	a.services.cfg.Providers = map[string]config.ProviderConfig{
+		"test": {
+			BaseURL: "http://127.0.0.1:1",
+			WireAPI: "chat",
+			ModelConfigs: map[string]config.ModelConfig{
+				"text-only": {Input: []string{"text"}},
+			},
+		},
+	}
+	a.mu.Unlock()
+
+	img := inputPNG(t, 255)
+	cmd := protocol.NewSubmitInput("text-only-img", protocol.SessionID(a.SessionID()), "clipboard-input", "explain this", protocol.InputSteer)
+	cmd.Input.Images = []protocol.InputImage{img}
+	if receipt, err := a.Submit(context.Background(), cmd); err != nil || receipt.Rejected() {
+		t.Fatalf("submit: %+v %v", receipt, err)
+	}
+	view := waitJournalRuntimeIdle(t, a)
+	if view.LastTurn.Status != protocol.TurnSucceeded {
+		t.Fatal(view.LastTurn)
+	}
+
+	history := a.History()
+	a.mu.Lock()
+	cfgCopy := a.services.cfg.Clone()
+	policy := a.services.sandbox.Snapshot()
+	a.mu.Unlock()
+
+	textReq := a.buildRequestFromConfig(cfgCopy, policy, textModel, "sys", history, nil)
+	sawPlaceholder := false
+	for _, msg := range textReq.Messages {
+		if msg.Role != "user" {
+			continue
+		}
+		text, ok := msg.Content.(string)
+		if !ok {
+			t.Fatalf("text-only model received non-string content: %#v", msg.Content)
+		}
+		if strings.Contains(text, unsupportedImagePlaceholder) && strings.Contains(text, "explain this") {
+			sawPlaceholder = true
+		}
+	}
+	if !sawPlaceholder {
+		t.Fatalf("text-only request missing image placeholder: %+v", textReq.Messages)
+	}
+
+	// Original frozen image remains intact when switching back to a vision model.
+	visionReq := a.buildRequestFromConfig(cfgCopy, policy, visionModel, "sys", history, nil)
+	sawImage := false
+	for _, msg := range visionReq.Messages {
+		parts, ok := msg.Content.([]llm.ContentPart)
+		if !ok {
+			continue
+		}
+		for _, part := range parts {
+			if part.ImageURL != nil && part.ImageURL.URL == "data:image/png;base64,"+base64.StdEncoding.EncodeToString(img.Data) {
+				sawImage = true
+			}
+		}
+	}
+	if !sawImage {
+		t.Fatal("switching back to a vision model lost the original frozen image")
 	}
 }
 

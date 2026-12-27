@@ -71,15 +71,19 @@ type Agent struct {
 	traceMu sync.Mutex
 }
 
-// syncHookContext keeps hook payloads and execution policy aligned with the
-// published agent state after mode, workspace, sandbox or session changes.
+// syncHookContext keeps hook payloads aligned with the published agent state
+// after mode, workspace, model, or session changes.
 func (a *Agent) syncHookContext() {
 	a.mu.Lock()
 	sessionID, ws := a.conversation.sessionID, a.services.cfg.Workspace
-	policy := a.services.sandbox.Snapshot()
+	model := a.modelsState.selected().model
+	if model == "" {
+		model = a.services.cfg.Model
+	}
+	supportsImages := a.services.cfg.SupportsImagesFor(model)
 	a.mu.Unlock()
-	a.services.hooks.SetSandbox(policy)
 	a.services.hooks.SetContext(sessionID, ws, string(a.services.perms.CurrentMode()))
+	a.services.hooks.SetModel(model, supportsImages)
 }
 
 // Usage returns a snapshot of the session's token accounting.
@@ -222,13 +226,6 @@ func (a *Agent) finishClose() {
 	}); hookOut.Decision == hooks.DecisionDeny || hookOut.Decision == hooks.DecisionBlock {
 		if hookOut.Reason != "" {
 			closeErr = errors.Join(closeErr, fmt.Errorf("session end hook: %s", hookOut.Reason))
-		}
-	}
-	if hookOut := a.runHookWithJournal(cleanupCtx, hooks.EventStop, func(hookCtx context.Context) hooks.Output {
-		return a.services.hooks.Stop(hookCtx)
-	}); hookOut.Decision == hooks.DecisionDeny || hookOut.Decision == hooks.DecisionBlock {
-		if hookOut.Reason != "" {
-			closeErr = errors.Join(closeErr, fmt.Errorf("stop hook: %s", hookOut.Reason))
 		}
 	}
 	if a.services.mcp != nil {

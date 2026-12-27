@@ -78,7 +78,7 @@ func (a *Agent) prepareStep(ctx context.Context, state *stepPreparation) (prepar
 		if err != nil {
 			return preparedStep{}, err
 		}
-		if !state.attachmentsChecked && historyAttachmentBytes(step.history) > maxAttachmentBytes {
+		if !state.attachmentsChecked && step.cfg.SupportsImagesFor(step.binding.model) && historyAttachmentBytes(step.history) > maxAttachmentBytes {
 			state.attachmentsChecked = true
 			a.releaseStepContext(step)
 			if err := a.compactContextMode(ctx, false); err != nil {

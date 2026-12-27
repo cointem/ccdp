@@ -17,6 +17,7 @@ import (
 // fields and model references must follow a rename.
 type modelForm struct {
 	ID, ContextWindow, MaxOutputTokens string
+	TextOnly                           bool
 	originalID                         string
 }
 
@@ -65,7 +66,7 @@ func loadConfigForm(path string) (*configForm, error) {
 			WireAPI: config.WireAPINormalized(stored.WireAPI), APIKeyEnv: stored.APIKeyEnv, APIKey: stored.APIKey}
 		for _, name := range slices.Sorted(maps.Keys(stored.ModelConfigs)) {
 			limits := stored.ModelConfigs[name]
-			model := &modelForm{originalID: name, ID: name}
+			model := &modelForm{originalID: name, ID: name, TextOnly: !limits.SupportsImages()}
 			if limits.ContextWindow != 0 {
 				model.ContextWindow = strconv.Itoa(limits.ContextWindow)
 			}
@@ -297,6 +298,22 @@ func (p *providerForm) record(original any) (map[string]any, error) {
 				return nil, fmt.Errorf("模型 %s 的%s必须是非负整数", model.ID, limit.label)
 			}
 			fields[limit.key] = n
+		}
+		if storedInput, hasInput := fields["input"]; model.TextOnly {
+			fields["input"] = []string{"text"}
+		} else if hasInput {
+			if arr, ok := storedInput.([]any); ok {
+				hasImage := false
+				for _, item := range arr {
+					if s, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(s), "image") {
+						hasImage = true
+						break
+					}
+				}
+				if !hasImage {
+					delete(fields, "input")
+				}
+			}
 		}
 		if exists && old == nil && len(fields) == 0 {
 			models[model.ID] = nil

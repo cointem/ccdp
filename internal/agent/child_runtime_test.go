@@ -397,25 +397,12 @@ func TestChildHooksApplyToEachIndependentLaunch(t *testing.T) {
 	}}
 	a, _ := newChildRuntimeTestAgent(t, p)
 	hookFile := filepath.Join(t.TempDir(), "task-hooks.log")
-	// The hook log intentionally lives outside the child workspace. Grant that
-	// one temporary directory to the parent session sandbox used by lifecycle
-	// hooks instead of relying on a nil/unrestricted policy.
-	cfg := a.configSnapshot()
-	policy := protocol.SandboxPolicy{
-		AdditionalDirectories:         append(cfg.AdditionalDirectories, filepath.Dir(hookFile)),
-		AdditionalReadOnlyDirectories: cfg.AdditionalReadOnlyDirectories,
-		DisallowedDirectories:         cfg.DisallowedDirectories,
-	}
-	if receipt := a.applyCommand(protocol.Command{
-		ID: "hook-log-directory", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandSetSandboxPolicy,
-		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: policy},
-	}); receipt.Rejected() {
-		t.Fatalf("grant hook log directory: %+v", receipt)
-	}
+	// Hooks run directly on the host outside the agent sandbox, so writing a
+	// lifecycle log outside the workspace requires no extra sandbox grant.
 	a.services.hooks = hooks.NewManager(hooks.Config{
 		hooks.EventSubagentStart: {{Command: `printf 'start\n' >> "$CCDP_TEST_HOOK_FILE"`}},
 		hooks.EventSubagentStop:  {{Command: `printf 'stop\n' >> "$CCDP_TEST_HOOK_FILE"`}},
-	}, hooks.Options{SessionID: a.SessionID(), Workspace: a.services.cfg.Workspace, Env: []string{"CCDP_TEST_HOOK_FILE=" + hookFile}, Sandbox: a.services.sandbox})
+	}, hooks.Options{SessionID: a.SessionID(), Workspace: a.services.cfg.Workspace, Env: []string{"CCDP_TEST_HOOK_FILE=" + hookFile}})
 	if _, err := runTestChild(a, "single-hook"); err != nil {
 		t.Fatal(err)
 	}

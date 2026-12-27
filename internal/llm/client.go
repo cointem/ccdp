@@ -28,8 +28,11 @@ type Config struct {
 	// request admission. Zero means the adapter does not publish that limit.
 	ContextWindow   int
 	MaxOutputTokens int
-	Timeout         time.Duration // overall request timeout
-	HTTPClient      *http.Client
+	// Images reports whether this model accepts image inputs. Nil defaults to true.
+	Images                *bool
+	Timeout               time.Duration // overall request timeout
+	ResponseHeaderTimeout time.Duration // wait for HTTP response headers before streaming starts (default 2m)
+	HTTPClient            *http.Client
 	MaxRetries      int           // transient-error retries (default 3)
 	RetryDelay      time.Duration // base backoff delay (default 500ms, doubles each retry)
 	// OneAttempt disables the adapter's internal retry loop. Runtime callers
@@ -131,7 +134,17 @@ func NewClient(cfg Config) (*Client, error) {
 	baseURL := normalizeBaseURL(cfg.BaseURL)
 	httpc := cfg.HTTPClient
 	if httpc == nil {
-		httpc = &http.Client{Timeout: cfg.Timeout}
+		headerTimeout := cfg.ResponseHeaderTimeout
+		if headerTimeout <= 0 {
+			headerTimeout = 2 * time.Minute
+		}
+		var transport http.RoundTripper
+		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+			cloned := base.Clone()
+			cloned.ResponseHeaderTimeout = headerTimeout
+			transport = cloned
+		}
+		httpc = &http.Client{Timeout: cfg.Timeout, Transport: transport}
 	}
 	maxRetries := cfg.MaxRetries
 	if cfg.OneAttempt {
@@ -169,9 +182,13 @@ func (c *Client) Endpoint() string { return c.baseURL }
 // and usage extensions: the adapter accepts those fields when present, while
 // the request admission contract only requires the core chat capabilities.
 func (c *Client) Capabilities() Capabilities {
+	images := true
+	if c.cfg.Images != nil {
+		images = *c.cfg.Images
+	}
 	return Capabilities{
 		ToolCalling:     true,
-		Images:          true,
+		Images:          images,
 		ContextWindow:   c.cfg.ContextWindow,
 		MaxOutputTokens: c.cfg.MaxOutputTokens,
 		Reasoning:       true,

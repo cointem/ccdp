@@ -260,6 +260,7 @@ func Default() Catalog {
 		{Name: "reload", Help: "reload .ccdp/settings.json at runtime", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
 		{Name: "providers", Help: "show registered LLM providers", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
 		{Name: "mcp", Help: "show connected MCP servers, tools, resources, prompts", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "hooks", Help: "show configured lifecycle hooks", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
 		{Name: "skills", Help: "list available skills", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
 		{Name: "mode", Help: "choose or switch permission mode", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
 		{Name: "model", Help: "choose or switch the active model", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},

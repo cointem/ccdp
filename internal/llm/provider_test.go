@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type preparedTestProvider struct {
@@ -355,5 +358,45 @@ func TestPreparedCallPreservesExplicitOutputCap(t *testing.T) {
 	}
 	if provider.got.MaxTokens == nil || *provider.got.MaxTokens != cap {
 		t.Fatalf("explicit cap changed: %v", provider.got.MaxTokens)
+	}
+}
+
+func TestClientImagesCapabilityAndResponseHeaderTimeout(t *testing.T) {
+	noImages := false
+	c, err := NewClient(Config{BaseURL: "https://api.example.test/v1", Model: "m", Images: &noImages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Capabilities().Images {
+		t.Fatal("Images=false was not reflected in Client.Capabilities()")
+	}
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() { close(release); srv.Close() }()
+
+	hung, err := NewClient(Config{
+		BaseURL:               srv.URL,
+		Model:                 "m",
+		OneAttempt:            true,
+		Timeout:               5 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = hung.Stream(context.Background(), CompletionRequest{Model: "m", Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, nil)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected ResponseHeaderTimeout error from hung server")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("ResponseHeaderTimeout took too long: %v (err=%v)", elapsed, err)
 	}
 }

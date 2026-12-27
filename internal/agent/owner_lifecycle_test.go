@@ -165,7 +165,7 @@ func (f finalizationCaptureFunc) Capture(ctx context.Context, workspace string, 
 
 func TestChildOutboxIncludesCleanupFailureAndFollowsSessionClosed(t *testing.T) {
 	a := newRuntimeAgent(t)
-	a.services.hooks = hooks.NewManager(hooks.Config{hooks.EventSessionEnd: []hooks.HookSpec{{Command: "echo cleanup-failed >&2; exit 2"}}}, hooks.Options{Workspace: a.services.cfg.Workspace, Sandbox: a.services.sandbox, FailClosed: true})
+	a.services.hooks = hooks.NewManager(hooks.Config{hooks.EventSessionEnd: []hooks.HookSpec{{Command: "echo cleanup-failed >&2; exit 2"}}}, hooks.Options{Workspace: a.services.cfg.Workspace})
 	request := supervision.FinishRequest{Fact: session.ChildRunRecorded{Version: 1, Child: protocol.ChildSession{SessionID: protocol.SessionID(a.SessionID()), ParentSessionID: "parent", RootSessionID: "parent", DelegationID: "delegation", Purpose: "task", Run: protocol.RunView{ID: "cleanup-run", Status: "running", WaitPolicy: "join"}}}}
 	result, err := a.FinishRun(context.Background(), request)
 	if err == nil || result.Fact.Child.Run.Status != "failed" || result.Fact.Child.Run.Error == "" {

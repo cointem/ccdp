@@ -267,11 +267,16 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 	// PostToolUse shell hooks can append context to the result.
 	if ho := a.runHookWithJournal(turnCtx, hooks.EventPostToolUse, func(hctx context.Context) hooks.Output {
 		return a.services.hooks.PostToolUse(hctx, tc.Name, tc.Arguments, out)
-	}); ho.HookSpecificOutput != "" {
-		if codeResult != nil {
-			codeResult.Note = strings.TrimSpace(codeResult.Note + "\n" + ho.HookSpecificOutput)
-		} else {
-			out += "\n" + ho.HookSpecificOutput
+	}); ho.AdditionalContext != "" || ho.SystemMessage != "" {
+		if ho.SystemMessage != "" {
+			a.emitStatus("%s", ho.SystemMessage)
+		}
+		if ho.AdditionalContext != "" {
+			if codeResult != nil {
+				codeResult.Note = strings.TrimSpace(codeResult.Note + "\n" + ho.AdditionalContext)
+			} else {
+				out += "\n" + ho.AdditionalContext
+			}
 		}
 	}
 	// In-process Go post hooks run alongside.

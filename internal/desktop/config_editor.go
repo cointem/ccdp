@@ -246,6 +246,10 @@ func (p *settingsPage) providerView(c *ui.Context, card ui.Color, provider *prov
 					textField(c, "上下文窗口", "使用默认值", &model.ContextWindow)
 					textField(c, "最大输出", "使用默认值", &model.MaxOutputTokens)
 				})
+				supportsImages := !model.TextOnly
+				if ui.Checkbox(c, &supportsImages, "支持图片输入").Changed() {
+					model.TextOnly = !supportsImages
+				}
 			})
 		}
 		quietButton(c, "new", "添加模型").AlignSelf(ui.Start).OnClick(func() { provider.Models = append(provider.Models, &modelForm{}) })

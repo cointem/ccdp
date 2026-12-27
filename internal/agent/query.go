@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ccdp/internal/config"
+	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
@@ -33,6 +34,7 @@ type queryRuntimeSnapshot struct {
 	providers     []string
 	mcpNames      []string
 	mcpTools      map[string][]string
+	hooks         hooks.Config
 	skills        []skills.Skill
 	permissions   permissions.Snapshot
 }
@@ -69,6 +71,8 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 		text, err = a.projectMemoryReport(snapshot.cfg)
 	case protocol.QueryMCP:
 		text = formatQueryMap(snapshot.mcpTools)
+	case protocol.QueryHooks:
+		text = formatQueryHooks(snapshot.hooks)
 	case protocol.QueryProviders:
 		text = formatQueryProviders(snapshot)
 	case protocol.QuerySkills:
@@ -140,6 +144,10 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 			mcpTools[name] = append([]string(nil), names...)
 		}
 	}
+	var loadedHooks hooks.Config
+	if a.services.hooks != nil {
+		loadedHooks = a.services.hooks.Snapshot()
+	}
 	var loadedSkills []skills.Skill
 	if a.services.skills != nil {
 		loadedSkills = a.services.skills.All()
@@ -151,7 +159,7 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 	return &queryRuntimeSnapshot{view: view, cfg: cfg, sandboxReady: sandboxReady,
 		sandboxDetail: sandboxDetail, sandboxRev: sandboxRevision,
 		sandboxLimits: limits, providers: a.services.models.Names(), mcpNames: append([]string(nil), mcpNames...),
-		mcpTools: mcpTools, skills: loadedSkills, permissions: permissionSnapshot}
+		mcpTools: mcpTools, hooks: loadedHooks, skills: loadedSkills, permissions: permissionSnapshot}
 }
 
 func formatQueryConfig(s *queryRuntimeSnapshot) string {
@@ -191,6 +199,7 @@ func formatQueryConfig(s *queryRuntimeSnapshot) string {
 	fmt.Fprintf(&b, "tools:         %d\n", len(s.view.Catalog.Tools))
 	fmt.Fprintf(&b, "providers:     %d\n", len(s.providers))
 	fmt.Fprintf(&b, "mcp servers:   %d\n", len(s.mcpNames))
+	fmt.Fprintf(&b, "hooks:         %d\n", countHooks(s.hooks))
 	fmt.Fprintf(&b, "skills:        %d\n", len(s.skills))
 	path := cfg.SourcePath()
 	if path == "" {
@@ -301,6 +310,60 @@ func formatQuerySkills(all []skills.Skill) string {
 			continue
 		}
 		fmt.Fprintf(&b, "%s: %s\n", skill.Name, description)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func countHooks(cfg hooks.Config) int {
+	total := 0
+	for _, specs := range cfg {
+		total += len(specs)
+	}
+	return total
+}
+
+func formatQueryHooks(cfg hooks.Config) string {
+	total := countHooks(cfg)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hooks (%d configured; host shell, fail-open)\n", total)
+	if total == 0 {
+		b.WriteString("  (none)\n")
+		b.WriteString("  Configure in ~/.ccdp/config.json (user) or .ccdp/settings.json (project, requires /trust).\n")
+		fmt.Fprintf(&b, "  Events: %s", strings.Join(hooks.ValidEvents, ", "))
+		return b.String()
+	}
+	seen := make(map[string]bool, len(hooks.ValidEvents))
+	order := make([]string, 0, len(cfg))
+	for _, ev := range hooks.ValidEvents {
+		if len(cfg[ev]) > 0 {
+			order = append(order, ev)
+			seen[ev] = true
+		}
+	}
+	var extra []string
+	for ev, specs := range cfg {
+		if !seen[ev] && len(specs) > 0 {
+			extra = append(extra, ev)
+		}
+	}
+	sort.Strings(extra)
+	order = append(order, extra...)
+	for _, ev := range order {
+		specs := cfg[ev]
+		fmt.Fprintf(&b, "  %s (%d):\n", ev, len(specs))
+		for _, s := range specs {
+			b.WriteString("    ")
+			if s.Matcher != "" {
+				fmt.Fprintf(&b, "[%s] ", s.Matcher)
+			}
+			if s.Source != "" {
+				fmt.Fprintf(&b, "[%s] ", s.Source)
+			}
+			if s.Timeout > 0 {
+				fmt.Fprintf(&b, "(timeout %ds) ", s.Timeout)
+			}
+			b.WriteString(s.Command + "\n")
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

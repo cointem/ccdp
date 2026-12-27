@@ -2,8 +2,13 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"ccdp/internal/events"
@@ -125,14 +130,20 @@ func (a *Agent) runTurn(input turnInput) {
 
 	// Preparation and hooks share the cancellable lifetime of the turn.
 	hookCtx := turnCtx
+	var promptHookContext string
 	if !input.goalContinuation {
+		hookImages, cleanupHookImages := a.materializeHookImages(userMessage.ImageAttachments)
 		ho := a.runHookWithJournal(hookCtx, hooks.EventUserPromptSubmit, func(hctx context.Context) hooks.Output {
-			return a.services.hooks.UserPromptSubmit(hctx, text)
+			return a.services.hooks.UserPromptSubmit(hctx, text, hookImages...)
 		})
+		cleanupHookImages()
 		// A hook killed by user cancellation is a cancelled turn, not a hook
 		// policy rejection. Durable recording failures retain their failure gate.
 		if hookCtx.Err() != nil {
 			return
+		}
+		if ho.SystemMessage != "" {
+			a.emitStatus("%s", ho.SystemMessage)
 		}
 		if ho.Continue != nil && !*ho.Continue {
 			a.cancelWorkFromWorker(ho.Reason)
@@ -157,16 +168,9 @@ func (a *Agent) runTurn(input turnInput) {
 			turnErr = errors.New(reason)
 			a.emit(protocol.EventView{Kind: protocol.EventError, Text: reason})
 			return
-		} else if ho.AdditionalContext != "" {
-			// Hook-provided context rides along as a system message.
-			if err := a.appendHistory(messages.Message{
-				Role: messages.RoleSystem, Content: ho.AdditionalContext, CreatedAt: time.Now(),
-			}); err != nil {
-				a.failTurnPersistence(err)
-				return
-			}
+		} else {
+			promptHookContext = ho.AdditionalContext
 		}
-
 	}
 	if !input.goalContinuation {
 		a.emit(protocol.EventView{Kind: protocol.EventUserMessage, Text: text, MessageID: userMessage.ID})
@@ -177,9 +181,19 @@ func (a *Agent) runTurn(input turnInput) {
 			return
 		}
 	}
+	if strings.TrimSpace(promptHookContext) != "" {
+		// Append hook context in the user turn stream (marked internal so it
+		// stays out of the display transcript) instead of RoleSystem, which
+		// would relocate into top-level system prompts and bust Anthropic cache.
+		if err := a.appendHistory(hookContextMessage(promptHookContext)); err != nil {
+			a.failTurnPersistence(err)
+			return
+		}
+	}
 
 	steps := 0
 	continueCount := 0
+	stopHookActive := false
 	preparation := stepPreparation{}
 	for {
 		if a.interrupted() {
@@ -284,7 +298,105 @@ func (a *Agent) runTurn(input turnInput) {
 				continue
 			}
 		}
+		if a.services.hooks != nil && a.services.hooks.Has(hooks.EventStop) && !a.interrupted() && turnCtx.Err() == nil && turnErr == nil {
+			ho := a.runHookWithJournal(turnCtx, hooks.EventStop, func(hctx context.Context) hooks.Output {
+				return a.services.hooks.Stop(hctx, stopHookActive)
+			})
+			if ho.SystemMessage != "" {
+				a.emitStatus("%s", ho.SystemMessage)
+			}
+			if !stopHookActive && (ho.Decision == hooks.DecisionBlock || ho.Decision == hooks.DecisionDeny) && (ho.Continue == nil || *ho.Continue) && turnCtx.Err() == nil && !a.interrupted() {
+				stopHookActive = true
+				note := strings.TrimSpace(ho.Reason)
+				if extra := strings.TrimSpace(ho.AdditionalContext); extra != "" {
+					if note != "" {
+						note += "\n"
+					}
+					note += extra
+				}
+				if note == "" {
+					note = "Stop hook requested continuation before finishing."
+				}
+				if err := a.appendHistory(hookContextMessage(note)); err != nil {
+					a.failTurnPersistence(err)
+					return
+				}
+				preparation = stepPreparation{}
+				continue
+			}
+		}
 		return
+	}
+}
+
+func hookContextMessage(text string) messages.Message {
+	return messages.Message{
+		Role:           messages.RoleUser,
+		InternalSource: "runtime_hook",
+		Content:        "<hook_context>\n" + strings.TrimSpace(text) + "\n</hook_context>",
+		ImagesFrozen:   true,
+		CreatedAt:      time.Now().UTC(),
+	}
+}
+
+func (a *Agent) materializeHookImages(attachments []messages.ImageAttachment) ([]hooks.ImageInput, func()) {
+	if len(attachments) == 0 || a.services.hooks == nil || !a.services.hooks.Has(hooks.EventUserPromptSubmit) {
+		return nil, func() {}
+	}
+	sessionDir := ""
+	if p := a.persistenceHandle(); p != nil {
+		sessionDir = p.Dir()
+	}
+	var tempFiles []string
+	cleanup := func() {
+		for _, path := range tempFiles {
+			_ = os.Remove(path)
+		}
+	}
+	out := make([]hooks.ImageInput, 0, len(attachments))
+	for _, att := range attachments {
+		item := hooks.ImageInput{Path: att.Path, MediaType: att.MediaType}
+		hash := att.BlobHash
+		if hash == "" && len(att.Data) > 0 && sessionDir != "" {
+			sum := sha256.Sum256(att.Data)
+			hash = hex.EncodeToString(sum[:])
+		}
+		if sessionDir != "" && hash != "" {
+			blobPath := filepath.Join(sessionDir, "blobs", hash)
+			if info, err := os.Stat(blobPath); err == nil && !info.IsDir() {
+				item.FilePath = blobPath
+			}
+		}
+		if item.FilePath == "" {
+			if data, err := a.frozenImageBytes(att); err == nil && len(data) > 0 {
+				if f, err := os.CreateTemp("", "ccdp-hook-img-*"+imageExtForMediaType(att.MediaType)); err == nil {
+					if _, werr := f.Write(data); werr == nil && f.Close() == nil {
+						item.FilePath = f.Name()
+						tempFiles = append(tempFiles, f.Name())
+					} else {
+						_ = f.Close()
+						_ = os.Remove(f.Name())
+					}
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	return out, cleanup
+}
+
+func imageExtForMediaType(mediaType string) string {
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	default:
+		return ".img"
 	}
 }
 

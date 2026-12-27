@@ -26,6 +26,22 @@ type ModelConfig struct {
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	// An explicitly empty list means that the model has no effort control.
 	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitzero"`
+	// Input lists supported input modalities (pi style: ["text"] or ["text", "image"]).
+	// Omitted defaults to supporting images.
+	Input []string `json:"input,omitzero"`
+}
+
+// SupportsImages reports whether this model accepts image inputs.
+func (m ModelConfig) SupportsImages() bool {
+	if len(m.Input) == 0 {
+		return true
+	}
+	for _, modality := range m.Input {
+		if strings.EqualFold(strings.TrimSpace(modality), "image") {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *ProviderConfig) UnmarshalJSON(data []byte) error {
@@ -96,6 +112,12 @@ func (c *Config) MaxOutputTokensFor(model string) int {
 		return n
 	}
 	return DefaultMaxOutputTokens
+}
+
+// SupportsImagesFor reports whether model accepts image inputs. Models without
+// an explicit input modality list default to supporting images.
+func (c *Config) SupportsImagesFor(model string) bool {
+	return c.ModelConfigFor(model).SupportsImages()
 }
 
 func (c *Config) ReasoningEffortFor(model string) string {
@@ -184,6 +206,24 @@ func (c *Config) validateModelConfigs() error {
 			for _, level := range m.SupportedReasoningEfforts {
 				if level == "" || protocol.ValidateGeneration(level, "") != nil {
 					return fmt.Errorf("providers.%s.models.%s: invalid supported reasoning effort %q", id, name, level)
+				}
+			}
+			if m.Input != nil {
+				if len(m.Input) == 0 {
+					return fmt.Errorf("providers.%s.models.%s: input must include at least \"text\"", id, name)
+				}
+				hasText := false
+				for _, modality := range m.Input {
+					switch strings.ToLower(strings.TrimSpace(modality)) {
+					case "text":
+						hasText = true
+					case "image":
+					default:
+						return fmt.Errorf("providers.%s.models.%s: unsupported input modality %q (supported: text, image)", id, name, modality)
+					}
+				}
+				if !hasText {
+					return fmt.Errorf("providers.%s.models.%s: input must include \"text\"", id, name)
 				}
 			}
 			if m.ContextWindow != 0 && m.ContextWindow < 4000 {

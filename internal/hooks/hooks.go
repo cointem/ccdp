@@ -1,32 +1,35 @@
-// Package hooks implements a Claude-Code-style hooks system: shell commands
-// that run at lifecycle points in the agent loop. Each hook receives a JSON
-// payload on stdin describing the current context and can influence the
+// Package hooks implements a Claude-Code-style hooks system: host shell
+// commands that run at lifecycle points in the agent loop. Each hook receives
+// a JSON payload on stdin describing the current context and can influence the
 // loop:
 //
 //   - UserPromptSubmit: runs before a user message is sent to the model.
 //     Returning {"decision":"block"} with a reason cancels the turn;
-//     "additionalContext" is injected as a system message.
+//     "additionalContext" is appended in the user turn stream (not top-level
+//     system instructions).
 //   - PreToolUse: runs before a tool executes. Returning
 //     {"decision":"block"|"deny"} vetoes the call, {"decision":"allow"}
 //     permits ordinary approval unless another hook asks or denies. An "ask"
 //     decision escalates to the user after all non-denying hooks have run.
 //   - PostToolUse / PostToolUseFailure: run after a tool succeeds or fails.
-//     Their JSON "hookSpecificOutput" is appended to the tool result.
+//     "additionalContext" is appended to the tool result.
 //   - PreCompact / PostCompact: run around context compaction.
-//   - Notification: a general signal (used e.g. when a long task finishes).
-//   - Stop: runs when the user quits / the session ends.
+//   - Stop: runs when a turn is about to finish normally. Returning
+//     {"decision":"block","reason":"..."} asks the agent to continue once
+//     (with stop_hook_active=true on the follow-up check to avoid loops).
 //   - SessionStart / SessionEnd, SubagentStart / SubagentStop.
 //
-// Two configuration shapes are accepted per event, mirroring Claude Code:
+// Two configuration shapes are accepted per event (and may be mixed across
+// events), mirroring Claude Code:
 //
-//	"PreToolUse": ["cmd ..."]                                    // simple
+//	"Stop": ["cmd ..."]                                          // simple
 //	"PreToolUse": [{"matcher":"Bash", "hooks":[{"command":"cmd", "timeout":30}]}]
 //
 // The matcher filters hooks by tool name (exact, "A|B" alternatives, or a
 // regular expression); hooks without a matcher run for every invocation.
 // A hook exiting with code 2 blocks (denies) the operation with its stderr as
-// the reason; any other non-zero exit is a non-blocking error and the chain
-// continues, matching Claude Code's semantics.
+// the reason; any other non-zero exit, timeout, or invalid JSON fails open
+// (records the diagnostic and continues), matching Claude Code and Codex.
 package hooks
 
 import (
@@ -41,7 +44,6 @@ import (
 	"time"
 
 	"ccdp/internal/execution"
-	"ccdp/internal/sandbox"
 )
 
 // Event names, mirroring Claude Code's hook event identifiers.
@@ -52,7 +54,6 @@ const (
 	EventPostToolUseFailure = "PostToolUseFailure"
 	EventPreCompact         = "PreCompact"
 	EventPostCompact        = "PostCompact"
-	EventNotification       = "Notification"
 	EventStop               = "Stop"
 	EventSessionStart       = "SessionStart"
 	EventSessionEnd         = "SessionEnd"
@@ -64,25 +65,34 @@ const (
 var ValidEvents = []string{
 	EventUserPromptSubmit, EventPreToolUse, EventPostToolUse,
 	EventPostToolUseFailure, EventPreCompact, EventPostCompact,
-	EventNotification, EventStop, EventSessionStart, EventSessionEnd,
+	EventStop, EventSessionStart, EventSessionEnd,
 	EventSubagentStart, EventSubagentStop,
+}
+
+// ImageInput describes an image attached to a UserPromptSubmit prompt so host
+// hooks (such as local OCR) can inspect the frozen image file directly.
+type ImageInput struct {
+	Path      string `json:"path,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+	FilePath  string `json:"file_path,omitempty"`
 }
 
 // Input is the JSON payload delivered to every hook on stdin.
 type Input struct {
-	SessionID          string         `json:"session_id"`
-	TranscriptPath     string         `json:"transcript_path,omitempty"`
-	CWD                string         `json:"cwd"`
-	PermissionMode     string         `json:"permission_mode"`
-	HookEventName      string         `json:"hook_event_name"`
-	ToolName           string         `json:"tool_name,omitempty"`
-	ToolInput          map[string]any `json:"tool_input,omitempty"`
-	ToolResponse       string         `json:"tool_response,omitempty"`
-	Message            string         `json:"message,omitempty"`         // UserPromptSubmit text / notification text
-	Input              string         `json:"input,omitempty"`           // alias for Message
-	SubagentResult     string         `json:"subagent_result,omitempty"` // SubagentStop output
-	StopHookActive     bool           `json:"stop_hook_active,omitempty"`
-	HookSpecificOutput string         `json:"hookSpecificOutput,omitempty"`
+	SessionID           string         `json:"session_id"`
+	TranscriptPath      string         `json:"transcript_path,omitempty"`
+	CWD                 string         `json:"cwd"`
+	PermissionMode      string         `json:"permission_mode"`
+	Model               string         `json:"model,omitempty"`
+	ModelSupportsImages *bool          `json:"model_supports_images,omitempty"`
+	HookEventName       string         `json:"hook_event_name"`
+	ToolName            string         `json:"tool_name,omitempty"`
+	ToolInput           map[string]any `json:"tool_input,omitempty"`
+	ToolResponse        string         `json:"tool_response,omitempty"`
+	Message             string         `json:"message,omitempty"`         // UserPromptSubmit text / SubagentStart task
+	Images              []ImageInput   `json:"images,omitempty"`          // UserPromptSubmit frozen image attachments
+	SubagentResult      string         `json:"subagent_result,omitempty"` // SubagentStop output
+	StopHookActive      bool           `json:"stop_hook_active,omitempty"`
 }
 
 // Decision is a hook verdict.
@@ -93,57 +103,67 @@ const (
 	DecisionAllow Decision = "allow"
 	DecisionDeny  Decision = "deny"
 	DecisionAsk   Decision = "ask"
-	DecisionBlock Decision = "block" // UserPromptSubmit / exit code 2
+	DecisionBlock Decision = "block" // UserPromptSubmit / Stop / exit code 2
 )
 
 // Output is what a hook may return via its JSON stdout.
 type Output struct {
-	Decision           Decision `json:"decision,omitempty"`
-	Reason             string   `json:"reason,omitempty"`
-	HookSpecificOutput string   `json:"hookSpecificOutput,omitempty"`
-	AdditionalContext  string   `json:"additionalContext,omitempty"`
-	Continue           *bool    `json:"continue,omitempty"`
+	Decision          Decision `json:"decision,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
+	SystemMessage     string   `json:"systemMessage,omitempty"`
+	AdditionalContext string   `json:"additionalContext,omitempty"`
+	Continue          *bool    `json:"continue,omitempty"`
 }
 
 // HookSpec is one hook command with an optional tool-name matcher and
-// per-hook timeout (seconds; 0 = manager default).
+// per-hook timeout (seconds; 0 = manager default). Source is a runtime-only
+// origin tag ("user" or "project") for display in /hooks.
 type HookSpec struct {
 	Matcher string `json:"matcher,omitempty"`
 	Command string `json:"command"`
 	Timeout int    `json:"timeout,omitempty"` // seconds
+	Source  string `json:"-"`
 }
 
 // Config maps an event name to its hooks.
 type Config map[string][]HookSpec
 
+type structuredHookEntry struct {
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"`
+}
+
+type structuredHookGroup struct {
+	Matcher string                `json:"matcher,omitempty"`
+	Hooks   []structuredHookEntry `json:"hooks"`
+}
+
 // UnmarshalJSON accepts both the simple string form ("cmd") and the
-// structured Claude form ({"matcher":…, "hooks":[{"command":…}]}).
+// structured Claude form ({"matcher":…, "hooks":[{"command":…}]}), including
+// mixed forms across different events in the same config.
 func (c *Config) UnmarshalJSON(data []byte) error {
-	// Simple form: map[string][]string.
-	var simple map[string][]string
-	if err := json.Unmarshal(data, &simple); err == nil {
-		out := Config{}
-		for ev, cmds := range simple {
-			for _, cmd := range cmds {
-				out[ev] = append(out[ev], HookSpec{Command: cmd})
-			}
-		}
-		*c = out
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = Config{}
 		return nil
 	}
-	// Structured form: map[string][]group{matcher, hooks:[{command,timeout}]}.
-	var structured map[string][]struct {
-		Matcher string `json:"matcher"`
-		Hooks   []struct {
-			Command string `json:"command"`
-			Timeout int    `json:"timeout"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal(data, &structured); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
 		return fmt.Errorf("hooks: unsupported config shape (want [\"cmd\"] or [{matcher,hooks[]}]): %w", err)
 	}
-	out := Config{}
-	for ev, groups := range structured {
+	out := make(Config, len(raw))
+	for ev, entry := range raw {
+		var simple []string
+		if err := json.Unmarshal(entry, &simple); err == nil {
+			for _, cmd := range simple {
+				out[ev] = append(out[ev], HookSpec{Command: cmd})
+			}
+			continue
+		}
+		var groups []structuredHookGroup
+		if err := json.Unmarshal(entry, &groups); err != nil {
+			return fmt.Errorf("hooks: unsupported config shape for %q (want [\"cmd\"] or [{matcher,hooks[]}]): %w", ev, err)
+		}
 		for _, g := range groups {
 			for _, h := range g.Hooks {
 				out[ev] = append(out[ev], HookSpec{Matcher: g.Matcher, Command: h.Command, Timeout: h.Timeout})
@@ -154,13 +174,36 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalJSON writes back the simple form (keeps settings files readable).
+// MarshalJSON preserves matchers and timeouts using the structured form while
+// keeping plain command-only events in the readable string-slice form.
 func (c Config) MarshalJSON() ([]byte, error) {
-	out := map[string][]string{}
+	out := make(map[string]any, len(c))
 	for ev, specs := range c {
+		plain := true
 		for _, s := range specs {
-			out[ev] = append(out[ev], s.Command)
+			if s.Matcher != "" || s.Timeout > 0 {
+				plain = false
+				break
+			}
 		}
+		if plain {
+			cmds := make([]string, 0, len(specs))
+			for _, s := range specs {
+				cmds = append(cmds, s.Command)
+			}
+			out[ev] = cmds
+			continue
+		}
+		var groups []structuredHookGroup
+		for _, s := range specs {
+			entry := structuredHookEntry{Command: s.Command, Timeout: s.Timeout}
+			if n := len(groups); n > 0 && groups[n-1].Matcher == s.Matcher {
+				groups[n-1].Hooks = append(groups[n-1].Hooks, entry)
+			} else {
+				groups = append(groups, structuredHookGroup{Matcher: s.Matcher, Hooks: []structuredHookEntry{entry}})
+			}
+		}
+		out[ev] = groups
 	}
 	return json.Marshal(out)
 }
@@ -175,16 +218,13 @@ type Manager struct {
 
 // Options carries session-level context into hooks.
 type Options struct {
-	SessionID string
-	Workspace string
-	Mode      string
-	Timeout   time.Duration
-	Env       []string // extra environment variables
-	Sandbox   *sandbox.Sandbox
-	// FailClosed turns execution, timeout, and malformed-output errors in
-	// decision-affecting events into a deny. Observers keep historical
-	// best-effort behavior when it is false.
-	FailClosed bool
+	SessionID           string
+	Workspace           string
+	Mode                string
+	Model               string
+	ModelSupportsImages *bool
+	Timeout             time.Duration
+	Env                 []string // extra environment variables
 	// OutputLimit bounds one hook's stdout/stderr admission.
 	OutputLimit int
 }
@@ -222,6 +262,15 @@ func (m *Manager) SetContext(sessionID, workspace, mode string) {
 	m.mu.Unlock()
 }
 
+// SetModel refreshes the active model and image capability exposed to hooks.
+func (m *Manager) SetModel(model string, supportsImages bool) {
+	m.mu.Lock()
+	m.opts.Model = model
+	v := supportsImages
+	m.opts.ModelSupportsImages = &v
+	m.mu.Unlock()
+}
+
 // SetTranscript records the session transcript path exposed to hooks.
 func (m *Manager) SetTranscript(path string) {
 	m.mu.Lock()
@@ -229,22 +278,25 @@ func (m *Manager) SetTranscript(path string) {
 	m.path = path
 }
 
-// SetSandbox updates the execution boundary for subsequent hooks. Existing
-// hook invocations own their context and cannot observe a policy swap midway.
-func (m *Manager) SetSandbox(sb *sandbox.Sandbox) {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	m.opts.Sandbox = sb
-	m.mu.Unlock()
-}
-
 // Has reports whether any hook is configured for the event.
 func (m *Manager) Has(event string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.cfg[event]) > 0
+}
+
+// Snapshot returns a detached copy of the currently active hook configuration.
+func (m *Manager) Snapshot() Config {
+	if m == nil {
+		return Config{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(Config, len(m.cfg))
+	for ev, specs := range m.cfg {
+		out[ev] = append([]HookSpec(nil), specs...)
+	}
+	return out
 }
 
 // List returns configured hook commands grouped by event (for /config UIs).
@@ -272,19 +324,29 @@ func (m *Manager) baseInput(event string) Input {
 }
 
 func baseInputFrom(opts Options, transcriptPath, event string) Input {
+	var supportsImages *bool
+	if opts.ModelSupportsImages != nil {
+		v := *opts.ModelSupportsImages
+		supportsImages = &v
+	}
 	return Input{
-		SessionID:      opts.SessionID,
-		TranscriptPath: transcriptPath,
-		CWD:            opts.Workspace,
-		PermissionMode: opts.Mode,
-		HookEventName:  event,
+		SessionID:           opts.SessionID,
+		TranscriptPath:      transcriptPath,
+		CWD:                 opts.Workspace,
+		PermissionMode:      opts.Mode,
+		Model:               opts.Model,
+		ModelSupportsImages: supportsImages,
+		HookEventName:       event,
 	}
 }
 
 func cloneHookOptions(opts Options) Options {
 	clone := opts
 	clone.Env = append([]string(nil), opts.Env...)
-	clone.Sandbox = opts.Sandbox.Snapshot()
+	if opts.ModelSupportsImages != nil {
+		v := *opts.ModelSupportsImages
+		clone.ModelSupportsImages = &v
+	}
 	return clone
 }
 
@@ -325,7 +387,7 @@ func compileOrnil(pattern string) any {
 // Run executes every hook registered for event with the given mutation
 // applied to the payload. Hooks whose matcher excludes the payload's tool
 // name are skipped. The first vetoing decision is returned; additionalContext
-// and hookSpecificOutput from all hooks are aggregated.
+// and systemMessage from all hooks are aggregated.
 func (m *Manager) Run(ctx context.Context, event string, mutate func(*Input)) Output {
 	// Callers outside a live turn (e.g. /compact before the first turn) may
 	// pass a nil context; hooks must never panic on it.
@@ -357,15 +419,8 @@ func (m *Manager) Run(ctx context.Context, event string, mutate func(*Input)) Ou
 		}
 		res, blocked, err := m.runOne(ctx, spec.Command, hookTimeout, in, opts)
 		if err != nil {
-			if hookFailClosed(opts, event) {
-				out.Decision = DecisionDeny
-				if out.Continue == nil || *out.Continue {
-					out.Reason = fmt.Sprintf("hook %q failed closed: %v", spec.Command, err)
-				}
-				return out
-			}
-			// Observer hooks retain best-effort behavior. Decision-affecting
-			// hooks are fail-closed when the runtime opts into safety mode.
+			// All hooks fail open on unexpected errors, timeouts, or malformed
+			// output: only explicit exit code 2 or deny/block decisions veto.
 			if out.Reason == "" {
 				out.Reason = fmt.Sprintf("hook %q failed: %v", spec.Command, err)
 			}
@@ -401,8 +456,12 @@ func (m *Manager) Run(ctx context.Context, event string, mutate func(*Input)) Ou
 				out.Reason = res.Reason
 			}
 		}
-		if res.HookSpecificOutput != "" {
-			out.HookSpecificOutput += res.HookSpecificOutput
+		if res.SystemMessage != "" {
+			if out.SystemMessage != "" {
+				out.SystemMessage += "\n" + res.SystemMessage
+			} else {
+				out.SystemMessage = res.SystemMessage
+			}
 		}
 		if res.AdditionalContext != "" {
 			out.AdditionalContext += res.AdditionalContext
@@ -420,10 +479,9 @@ func (m *Manager) runOne(ctx context.Context, command string, timeout time.Durat
 	}
 
 	env := hookEnvironment(opts)
-	res, err := execution.Run(execution.Request{
+	res, err := execution.RunHostShell(execution.HostShellRequest{
 		Context: ctx, Command: command, Dir: opts.Workspace, Timeout: timeout,
-		Input: bytes.NewReader(payload), Env: env, Sandbox: opts.Sandbox,
-		OutputLimit: opts.OutputLimit,
+		Input: bytes.NewReader(payload), Env: env, OutputLimit: opts.OutputLimit,
 	})
 	if err != nil {
 		return Output{}, false, fmt.Errorf("hook %q: %w", command, err)
@@ -451,25 +509,19 @@ func (m *Manager) runOne(ctx context.Context, command string, timeout time.Durat
 	if trimmed == "" {
 		return out, false, nil
 	}
-	// A decision hook emitting non-JSON output is a failed contract. The
-	// caller may still choose best-effort observer semantics, but fail-closed
-	// runtimes will turn this into a deny rather than silently allowing.
 	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
 		return Output{}, false, fmt.Errorf("hook %q returned invalid JSON: %w", command, err)
 	}
 	return out, false, nil
 }
 
-func hookFailClosed(opts Options, event string) bool {
-	return opts.FailClosed && (event == EventPreToolUse || event == EventUserPromptSubmit || event == EventPreCompact)
-}
-
 func hookEnvironment(opts Options) []string {
-	// Do not pass provider credentials or common secret-bearing values to a
-	// project hook. The hook may receive explicit non-secret variables through
-	// Options.Env, but the same filter is applied to those additions.
-	entries := append(append([]string(nil), os.Environ()...), opts.Env...)
-	out := execution.SanitizedEnvironmentFor(execution.EnvironmentCommand, entries)
+	// Hooks run directly on the host with the user's own environment (matching
+	// Claude Code and Codex) so notifications, local tools, and webhooks work
+	// without sandbox or credential-stripping interference. Project hooks are
+	// gated by explicit project trust before admission.
+	out := append([]string(nil), os.Environ()...)
+	out = append(out, opts.Env...)
 	out = append(out, "CCDP_PROJECT_DIR="+opts.Workspace, "CCDP_SESSION_ID="+opts.SessionID)
 	return out
 }
@@ -501,10 +553,12 @@ func (m *Manager) PostToolUseFailure(ctx context.Context, toolName string, args 
 }
 
 // UserPromptSubmit runs the UserPromptSubmit hooks for a new user message.
-func (m *Manager) UserPromptSubmit(ctx context.Context, message string) Output {
+func (m *Manager) UserPromptSubmit(ctx context.Context, message string, images ...ImageInput) Output {
 	return m.Run(ctx, EventUserPromptSubmit, func(in *Input) {
 		in.Message = message
-		in.Input = message
+		if len(images) > 0 {
+			in.Images = append([]ImageInput(nil), images...)
+		}
 	})
 }
 
@@ -518,9 +572,12 @@ func (m *Manager) PostCompact(ctx context.Context) Output {
 	return m.Run(ctx, EventPostCompact, nil)
 }
 
-// Stop runs the Stop hooks.
-func (m *Manager) Stop(ctx context.Context) Output {
-	return m.Run(ctx, EventStop, nil)
+// Stop runs the Stop hooks at the end of a turn. Passing active=true tells the
+// hook that this turn already continued once due to a prior Stop hook.
+func (m *Manager) Stop(ctx context.Context, active ...bool) Output {
+	return m.Run(ctx, EventStop, func(in *Input) {
+		in.StopHookActive = len(active) > 0 && active[0]
+	})
 }
 
 // SessionStart runs the SessionStart hooks.

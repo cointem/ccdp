@@ -463,7 +463,11 @@ func applyConfigFields(dst, src *Config, raw map[string]json.RawMessage, source 
 		case "disallowed_directories":
 			dst.DisallowedDirectories = append([]string(nil), src.DisallowedDirectories...)
 		case "hooks":
-			dst.Hooks = cloneHooks(src.Hooks)
+			if source == SourceUserFile {
+				dst.Hooks = cloneHooksWithSource(src.Hooks, "user")
+			} else {
+				dst.Hooks = cloneHooks(src.Hooks)
+			}
 		case "enable_web_tools":
 			dst.EnableWebTools = cloneBool(src.EnableWebTools)
 		case "tools":
@@ -602,6 +606,7 @@ func cloneProviders(src map[string]ProviderConfig) map[string]ProviderConfig {
 			models := make(map[string]ModelConfig, len(v.ModelConfigs))
 			for name, model := range v.ModelConfigs {
 				model.SupportedReasoningEfforts = slices.Clone(model.SupportedReasoningEfforts)
+				model.Input = slices.Clone(model.Input)
 				models[name] = model
 			}
 			v.ModelConfigs = models
@@ -633,6 +638,32 @@ func cloneHooks(src hooks.Config) hooks.Config {
 	dst := make(hooks.Config, len(src))
 	for k, v := range src {
 		dst[k] = append([]hooks.HookSpec(nil), v...)
+	}
+	return dst
+}
+
+func cloneHooksWithSource(src hooks.Config, source string) hooks.Config {
+	dst := cloneHooks(src)
+	for ev, specs := range dst {
+		for i := range specs {
+			if specs[i].Source == "" {
+				specs[i].Source = source
+			}
+		}
+		dst[ev] = specs
+	}
+	return dst
+}
+
+// mergeHooks appends trusted project hooks after user hooks per event so
+// project automation never silently discards the user's global hooks.
+func mergeHooks(base, overlay hooks.Config) hooks.Config {
+	dst := cloneHooks(base)
+	if dst == nil {
+		dst = hooks.Config{}
+	}
+	for event, specs := range overlay {
+		dst[event] = append(dst[event], specs...)
 	}
 	return dst
 }

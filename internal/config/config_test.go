@@ -307,6 +307,20 @@ func TestProjectExecutableTrustRequiresExactFingerprint(t *testing.T) {
 	if len(dst.Hooks) != 1 || len(dst.Tools) != 1 || len(dst.MCPServers) != 1 {
 		t.Fatalf("trusted executable settings not applied: hooks=%v tools=%v mcp=%v", dst.Hooks, dst.Tools, dst.MCPServers)
 	}
+
+	// Trusted project hooks merge with (rather than replace) user hooks.
+	withUserHooks := Default()
+	withUserHooks.Hooks = hooks.Config{
+		hooks.EventPreToolUse: {{Command: "echo user-pre", Source: "user"}},
+		hooks.EventStop:       {{Command: "echo user-stop", Source: "user"}},
+	}
+	ApplyProjectSettings(&withUserHooks, &trusted)
+	if got := withUserHooks.Hooks[hooks.EventPreToolUse]; len(got) != 2 || got[0].Command != "echo user-pre" || got[0].Source != "user" || got[1].Command != "echo hook" || got[1].Source != "project" {
+		t.Fatalf("expected user + project PreToolUse hooks merged with sources, got %+v", got)
+	}
+	if got := withUserHooks.Hooks[hooks.EventStop]; len(got) != 1 || got[0].Command != "echo user-stop" {
+		t.Fatalf("expected user Stop hook preserved when project defines other hooks, got %+v", got)
+	}
 	if err := os.WriteFile(settingsPath, []byte(`{"tools":[{"name":"x","command":"touch changed"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -434,6 +448,42 @@ func TestDefaultExaMCPConfiguration(t *testing.T) {
 		}
 		if cfg.MCPServers["exa"].HTTPHeaders != nil {
 			t.Fatal("private headers persisted in the configuration")
+		}
+	}
+}
+
+func TestModelInputModalitiesConfigAndValidation(t *testing.T) {
+	doc := `{
+		"model": "demo/text-only",
+		"providers": {
+			"demo": {
+				"base_url": "https://api.example.test/v1",
+				"wire_api": "chat",
+				"models": {
+					"text-only": {"input": ["text"]},
+					"vision": {"input": ["text", "image"]},
+					"default-vision": {}
+				}
+			}
+		}
+	}`
+	cfg, err := ParseFile("config.json", []byte(doc))
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	if cfg.SupportsImagesFor("demo/text-only") {
+		t.Fatal("text-only model reported image support")
+	}
+	if !cfg.SupportsImagesFor("demo/vision") {
+		t.Fatal("vision model did not report image support")
+	}
+	if !cfg.SupportsImagesFor("demo/default-vision") {
+		t.Fatal("omitted input modality should default to supporting images")
+	}
+	for _, invalid := range []string{`[]`, `["image"]`, `["text","audio"]`} {
+		bad := `{"model":"demo/m","providers":{"demo":{"base_url":"https://api.example.test/v1","wire_api":"chat","models":{"m":{"input":` + invalid + `}}}}}`
+		if _, err := ParseFile("config.json", []byte(bad)); err == nil {
+			t.Errorf("invalid input %s was accepted", invalid)
 		}
 	}
 }

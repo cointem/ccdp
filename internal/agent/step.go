@@ -293,16 +293,18 @@ func (a *Agent) buildRequestForStep(step stepRuntime) llm.CompletionRequest {
 // is a durable-integrity failure, not a reason to silently send the markdown
 // marker and pretend the model saw the image.
 func (a *Agent) buildRequestForStepChecked(step stepRuntime) (llm.CompletionRequest, error) {
-	var imageBytes int64
-	for _, message := range step.history {
-		if message.Role != messages.RoleUser || !message.ImagesFrozen {
-			continue
+	if step.cfg.SupportsImagesFor(step.binding.model) {
+		var imageBytes int64
+		for _, message := range step.history {
+			if message.Role != messages.RoleUser || !message.ImagesFrozen {
+				continue
+			}
+			_, used, _, err := a.imageContentPartsForMessage(message, maxAttachmentBytes-imageBytes)
+			if err != nil {
+				return llm.CompletionRequest{}, &stepInputError{err: fmt.Errorf("frozen input image: %w", err)}
+			}
+			imageBytes += used
 		}
-		_, used, _, err := a.imageContentPartsForMessage(message, maxAttachmentBytes-imageBytes)
-		if err != nil {
-			return llm.CompletionRequest{}, &stepInputError{err: fmt.Errorf("frozen input image: %w", err)}
-		}
-		imageBytes += used
 	}
 	return a.buildRequestForStep(step), nil
 }

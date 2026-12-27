@@ -525,7 +525,7 @@ func (c Command) Normalize() (Command, error) {
 		query := *c.Query
 		c.Query = &query
 		switch query.Kind {
-		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryProviders, QuerySkills, QueryStatus, QueryGitHub, QueryGoal:
+		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryHooks, QueryProviders, QuerySkills, QueryStatus, QueryGitHub, QueryGoal:
 		default:
 			return Command{}, fmt.Errorf("protocol: unknown query kind %q", query.Kind)
 		}

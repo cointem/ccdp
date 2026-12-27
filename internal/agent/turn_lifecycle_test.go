@@ -22,6 +22,7 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
+	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
@@ -812,7 +813,7 @@ func TestPreCompactContinueFalseStopsAutomaticTurn(t *testing.T) {
 	}}
 	a := newJournalRuntimeAgent(t, provider)
 	a.services.cfg.ContextWindow = 2048
-	a.services.hooks = hooks.NewManager(hooks.Config{hooks.EventPreCompact: []hooks.HookSpec{{Command: `printf '%s' '{"continue":false,"reason":"stop compact"}'`}}}, hooks.Options{Workspace: a.services.cfg.Workspace, Sandbox: a.services.sandbox, FailClosed: true})
+	a.services.hooks = hooks.NewManager(hooks.Config{hooks.EventPreCompact: []hooks.HookSpec{{Command: `printf '%s' '{"continue":false,"reason":"stop compact"}'`}}}, hooks.Options{Workspace: a.services.cfg.Workspace})
 	if err := a.appendHistory(messages.Message{Role: messages.RoleUser, Content: strings.Repeat("long history ", 100000)}); err != nil {
 		t.Fatal(err)
 	}
@@ -873,7 +874,7 @@ func TestHookContinueFalseStopsDecisionAndObserverBoundaries(t *testing.T) {
 			if stage == hooks.EventUserPromptSubmit {
 				later = `printf '%s' '{"decision":"deny","reason":"later deny"}'`
 			}
-			a.services.hooks = hooks.NewManager(hooks.Config{stage: []hooks.HookSpec{{Command: `printf '%s' '{"continue":false,"reason":"stop"}'`}, {Command: later}}}, hooks.Options{Workspace: a.services.cfg.Workspace, Sandbox: a.services.sandbox, FailClosed: true})
+			a.services.hooks = hooks.NewManager(hooks.Config{stage: []hooks.HookSpec{{Command: `printf '%s' '{"continue":false,"reason":"stop"}'`}, {Command: later}}}, hooks.Options{Workspace: a.services.cfg.Workspace})
 			formalCompletionTurn(t, a, "hook-boundary-stop", "inspect input.txt")
 			want := int32(1)
 			if stage == hooks.EventUserPromptSubmit {
@@ -886,5 +887,206 @@ func TestHookContinueFalseStopsDecisionAndObserverBoundaries(t *testing.T) {
 				t.Fatalf("%s did not stop the live turn", stage)
 			}
 		})
+	}
+}
+
+func TestUserPromptSubmitInjectsUserStreamHookContextAndImageFiles(t *testing.T) {
+	var capturedReq llm.CompletionRequest
+	provider := &childRuntimeTestProvider{name: "hook-prompt-ocr", stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+		capturedReq = req
+		return llm.StreamResult{Text: "got ocr", FinishReason: "stop"}, nil
+	}}
+	cfg := isolatedTestConfig(t, "hook-prompt-ocr")
+	cfg.Model = "textonly/deepseek"
+	cfg.Providers = map[string]config.ProviderConfig{
+		"textonly": {
+			BaseURL: "https://example.invalid/v1",
+			WireAPI: "responses",
+			Models:  []string{"deepseek"},
+			ModelConfigs: map[string]config.ModelConfig{
+				"deepseek": {Input: []string{"text"}},
+			},
+		},
+	}
+	capturePayload := filepath.Join(t.TempDir(), "prompt-hook.json")
+	cfg.Hooks = hooks.Config{
+		hooks.EventUserPromptSubmit: {{
+			Command: fmt.Sprintf(`python3 -c 'import json,os,sys
+p=json.load(sys.stdin)
+open(%q,"w").write(json.dumps(p))
+img=p["images"][0]["file_path"]
+size=os.path.getsize(img)
+sup=p["model_supports_images"]
+print(json.dumps({"additionalContext":"OCR bytes=" + str(size) + " supports=" + str(sup)}))'`, capturePayload),
+		}},
+	}
+	models := plugin.NewModelRegistry()
+	models.Register(provider)
+	models.Route("textonly/deepseek", provider.Name())
+	a, err := testNewWithOptions(t, &cfg, Options{
+		EffectiveConfigFrozen: true,
+		ProviderRegistry:      models,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+
+	img := inputPNG(t, 42)
+	imgBytes := img.Data
+	cmd := protocol.NewSubmitInput("hook-img-cmd", protocol.SessionID(a.SessionID()), "hook-img-input", "read screenshot", protocol.InputSteer)
+	cmd.Input.Images = []protocol.InputImage{img}
+	receipt, err := a.Submit(context.Background(), cmd)
+	if err != nil || receipt.Rejected() {
+		t.Fatalf("submit: %+v %v", receipt, err)
+	}
+	waitJournalRuntimeIdle(t, a)
+
+	// Hook received model, model_supports_images=false, and a readable image file.
+	raw, err := os.ReadFile(capturePayload)
+	if err != nil {
+		t.Fatalf("read hook payload: %v", err)
+	}
+	var payload hooks.Input
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Model != "textonly/deepseek" || payload.ModelSupportsImages == nil || *payload.ModelSupportsImages {
+		t.Fatalf("unexpected model capability payload: %+v", payload)
+	}
+	if len(payload.Images) != 1 || payload.Images[0].FilePath == "" {
+		t.Fatalf("expected materialized image path in hook payload, got %+v", payload.Images)
+	}
+
+	// Hook context must live in the user message stream (NOT RoleSystem).
+	foundHookContext := false
+	for _, m := range a.History() {
+		if m.Role == messages.RoleSystem && strings.Contains(m.Content, "OCR bytes=") {
+			t.Fatalf("hook additionalContext must not be stored as RoleSystem: %+v", m)
+		}
+		if m.Role == messages.RoleUser && m.InternalSource == "runtime_hook" && strings.Contains(m.Content, fmt.Sprintf("OCR bytes=%d supports=False", len(imgBytes))) {
+			foundHookContext = true
+		}
+	}
+	if !foundHookContext {
+		t.Fatalf("missing user-stream hook context in history: %+v", a.History())
+	}
+	foundWireUser := false
+	for _, m := range capturedReq.Messages {
+		if m.Role == "user" && strings.Contains(fmt.Sprint(m.Content), fmt.Sprintf("OCR bytes=%d", len(imgBytes))) {
+			foundWireUser = true
+		}
+		if m.Role == "system" && strings.Contains(fmt.Sprint(m.Content), "OCR bytes=") {
+			t.Fatalf("hook context leaked into wire system message: %+v", m)
+		}
+	}
+	if !foundWireUser {
+		t.Fatalf("hook context missing from wire user messages: %+v", capturedReq.Messages)
+	}
+}
+
+func TestStopHookFiresAtTurnEndAndSupportsSingleContinuation(t *testing.T) {
+	var calls atomic.Int32
+	provider := &childRuntimeTestProvider{name: "stop-hook-provider", stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			return llm.StreamResult{Text: "first draft", FinishReason: "stop"}, nil
+		}
+		return llm.StreamResult{Text: "fixed after stop hook", FinishReason: "stop"}, nil
+	}}
+	a := newJournalRuntimeAgent(t, provider)
+	logFile := filepath.Join(t.TempDir(), "stop-hook.log")
+	a.services.hooks = hooks.NewManager(hooks.Config{
+		hooks.EventStop: {{
+			Command: fmt.Sprintf(`python3 -c 'import json,sys
+p=json.load(sys.stdin)
+open(%q,"a").write(str(p.get("stop_hook_active", False)) + "\n")
+print(json.dumps({"decision":"block","reason":"run final check"}))'`, logFile),
+		}},
+	}, hooks.Options{Workspace: a.services.cfg.Workspace})
+
+	formalCompletionTurn(t, a, "stop-hook-turn", "finish task")
+
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("model calls = %d, want 2 (initial + single stop-hook continuation)", got)
+	}
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("stop hook did not fire before Close: %v", err)
+	}
+	if string(data) != "False\nTrue\n" {
+		t.Fatalf("stop_hook_active sequence = %q, want %q", string(data), "False\nTrue\n")
+	}
+}
+
+func TestSessionStartHookCanBlockStartupAndInjectContext(t *testing.T) {
+	t.Run("deny blocks startup", func(t *testing.T) {
+		cfg := isolatedTestConfig(t, "session-start-deny")
+		cfg.Hooks = hooks.Config{
+			hooks.EventSessionStart: {{Command: `printf '%s' '{"decision":"deny","reason":"env not ready"}'`}},
+		}
+		_, err := testNewWithOptions(t, &cfg, Options{
+			EffectiveConfigFrozen: true,
+			ProviderRegistry:      frozenProviderRegistry(cfg.Model),
+		})
+		if err == nil || !strings.Contains(err.Error(), "env not ready") {
+			t.Fatalf("expected SessionStart deny error, got %v", err)
+		}
+	})
+
+	t.Run("additionalContext injects hidden user context", func(t *testing.T) {
+		cfg := isolatedTestConfig(t, "session-start-ctx")
+		cfg.Hooks = hooks.Config{
+			hooks.EventSessionStart: {{Command: `printf '%s' '{"additionalContext":"branch=main"}'`}},
+		}
+		a, err := testNewWithOptions(t, &cfg, Options{
+			EffectiveConfigFrozen: true,
+			ProviderRegistry:      frozenProviderRegistry(cfg.Model),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		hist := a.History()
+		if len(hist) != 1 || hist[0].Role != messages.RoleUser || hist[0].InternalSource != "runtime_hook" || !strings.Contains(hist[0].Content, "branch=main") {
+			t.Fatalf("unexpected SessionStart history: %+v", hist)
+		}
+	})
+}
+
+func TestQueryHooksReport(t *testing.T) {
+	cfg := isolatedTestConfig(t, "query-hooks")
+	cfg.Hooks = hooks.Config{
+		hooks.EventPreToolUse: {
+			{Matcher: "Bash|Write", Command: "./guard.sh", Timeout: 30, Source: "project"},
+		},
+		hooks.EventStop: {
+			{Command: "echo done", Source: "user"},
+		},
+	}
+	a, err := testNewWithOptions(t, &cfg, Options{
+		EffectiveConfigFrozen: true,
+		ProviderRegistry:      frozenProviderRegistry(cfg.Model),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	report, err := a.Query(context.Background(), protocol.QueryHooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Hooks (2 configured; host shell, fail-open)", "PreToolUse (1):", "[Bash|Write] [project] (timeout 30s) ./guard.sh", "Stop (1):", "[user] echo done"} {
+		if !strings.Contains(report.Text, want) {
+			t.Fatalf("QueryHooks report missing %q:\n%s", want, report.Text)
+		}
+	}
+	cfgReport, err := a.Query(context.Background(), protocol.QueryConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cfgReport.Text, "hooks:         2") {
+		t.Fatalf("QueryConfig report missing hook count:\n%s", cfgReport.Text)
 	}
 }

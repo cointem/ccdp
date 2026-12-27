@@ -142,6 +142,7 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 	a.services.hooks.Update(cloneHookConfig(candidate.hooks))
 	policy := candidate.cfg.PermissionPolicy()
 	a.syncSettingsPolicy(candidate.mode, &policy)
+	a.syncHookContext()
 
 	return nil
 }
@@ -223,6 +224,7 @@ func (a *Agent) reloadUserPreferences(cmd protocol.Command) protocol.Receipt {
 	if updateMode {
 		a.syncSettingsPolicy(mode, nil)
 	}
+	a.syncHookContext()
 	a.publishState()
 	return a.receipt(cmd, protocol.ReceiptApplied, "", nil)
 }

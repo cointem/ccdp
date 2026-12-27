@@ -4,15 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"ccdp/internal/testenv"
 )
 
 func testOptions(t *testing.T, dir string) Options {
-	return Options{Workspace: dir, Mode: "manual", Sandbox: testenv.Sandbox(t, dir)}
+	return Options{Workspace: dir, Mode: "manual"}
 }
 
 func TestPreToolUseDecision(t *testing.T) {
@@ -48,11 +48,11 @@ func TestPreToolUseAllow(t *testing.T) {
 func TestPostToolUseAppendsOutput(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(Config{
-		EventPostToolUse: []HookSpec{{Command: `printf '%s' '{"hookSpecificOutput":"[checked]"}'`}},
+		EventPostToolUse: []HookSpec{{Command: `printf '%s' '{"additionalContext":"[checked]","systemMessage":"lint ok"}'`}},
 	}, testOptions(t, dir))
 	out := m.PostToolUse(context.Background(), "Bash", map[string]any{}, "out")
-	if out.HookSpecificOutput == "" {
-		t.Errorf("expected hookSpecificOutput, got %+v", out)
+	if out.AdditionalContext != "[checked]" || out.SystemMessage != "lint ok" {
+		t.Errorf("expected additionalContext and systemMessage, got %+v", out)
 	}
 }
 
@@ -110,11 +110,9 @@ func TestSetContextRefreshesHookPayload(t *testing.T) {
 
 func TestHookTimeoutNonBlocking(t *testing.T) {
 	dir := t.TempDir()
-	policy := testenv.Sandbox(t, dir)
-	testenv.Prepare(t, policy)
 	m := NewManager(Config{
 		EventPreToolUse: []HookSpec{{Command: `sleep 5`}},
-	}, Options{Workspace: dir, Mode: "manual", Timeout: 200 * time.Millisecond, Sandbox: policy})
+	}, Options{Workspace: dir, Mode: "manual", Timeout: 200 * time.Millisecond})
 	start := time.Now()
 	out := m.PreToolUse(context.Background(), "Bash", nil)
 	if time.Since(start) > 2*time.Second {
@@ -155,31 +153,30 @@ func TestExitOneNonBlocking(t *testing.T) {
 	}
 }
 
-func TestStrictObserverHookFailureRemainsBestEffort(t *testing.T) {
+func TestHookFailureIsFailOpenAcrossAllEvents(t *testing.T) {
 	dir := t.TempDir()
-	m := NewManager(Config{
-		EventPostToolUse: []HookSpec{{Command: `false`}},
-	}, Options{Workspace: dir, Mode: "manual", Sandbox: testenv.Sandbox(t, dir), FailClosed: true})
-	out := m.PostToolUse(context.Background(), "Read", nil, "ok")
-	if out.Decision != DecisionNone {
-		t.Fatalf("observer failure must not veto a completed tool: %+v", out)
-	}
-	if out.Reason == "" {
-		t.Fatal("observer failure should remain visible for diagnostics")
-	}
-}
-
-func TestStrictDecisionHookFailureFailsClosed(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(Config{
-		EventPreToolUse: []HookSpec{{Command: `false`}},
-	}, Options{Workspace: dir, Mode: "manual", Sandbox: testenv.Sandbox(t, dir), FailClosed: true})
-	out := m.PreToolUse(context.Background(), "Read", nil)
-	if out.Decision != DecisionDeny {
-		t.Fatalf("decision hook failure must fail closed: %+v", out)
-	}
-	if out.Reason == "" {
-		t.Fatal("fail-closed decision should include a reason")
+	for _, tc := range []struct {
+		name  string
+		event string
+		cmd   string
+	}{
+		{"post-tool exit 1", EventPostToolUse, `false`},
+		{"pre-tool exit 1", EventPreToolUse, `false`},
+		{"prompt invalid json", EventUserPromptSubmit, `printf 'not-json'`},
+		{"pre-compact exit 1", EventPreCompact, `exit 1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(Config{
+				tc.event: []HookSpec{{Command: tc.cmd}},
+			}, Options{Workspace: dir, Mode: "manual"})
+			out := m.Run(context.Background(), tc.event, nil)
+			if out.Decision != DecisionNone {
+				t.Fatalf("unexpected failure must fail open, got %+v", out)
+			}
+			if out.Reason == "" {
+				t.Fatal("failure diagnostic should be recorded in reason")
+			}
+		})
 	}
 }
 
@@ -195,11 +192,8 @@ if printf '%%s' "$input" | grep -Fq '"session_id":"s1","cwd":"%s","permission_mo
 else
   printf '{"decision":"deny","reason":"mixed hook options snapshot"}'
 fi`, w1, w2)
-	sb := testenv.Sandbox(t, w1)
-	sb.AddReadOnlyDir(w2)
 	opts := testOptions(t, w1)
 	opts.SessionID = "s1"
-	opts.Sandbox = sb
 	m := NewManager(Config{EventPreToolUse: []HookSpec{{Command: command}}}, opts)
 	stop := make(chan struct{})
 	var setter sync.WaitGroup
@@ -310,5 +304,111 @@ func TestProjectDirEnv(t *testing.T) {
 	out := m.PreToolUse(context.Background(), "Bash", nil)
 	if out.AdditionalContext != dir {
 		t.Errorf("CCDP_PROJECT_DIR = %q, want %q", out.AdditionalContext, dir)
+	}
+}
+
+func TestHooksRunOnHostOutsideWorkspaceWithHostEnv(t *testing.T) {
+	workspace := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "hook-outside.log")
+	t.Setenv("CCDP_TEST_HOOK_TOKEN", "host-secret-ok")
+
+	m := NewManager(Config{
+		EventStop: []HookSpec{{Command: `printf '%s' "$CCDP_TEST_HOOK_TOKEN" > "$CCDP_TEST_OUTSIDE"`}},
+	}, Options{
+		Workspace: workspace,
+		Mode:      "auto",
+		Env:       []string{"CCDP_TEST_OUTSIDE=" + outside},
+	})
+	out := m.Stop(context.Background())
+	if out.Reason != "" {
+		t.Fatalf("host hook failed: %+v", out)
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("read outside file written by host hook: %v", err)
+	}
+	if string(got) != "host-secret-ok" {
+		t.Fatalf("host hook output = %q, want %q", string(got), "host-secret-ok")
+	}
+}
+
+func TestConfigMixedShapesAndMarshalRoundTrip(t *testing.T) {
+	raw := `{
+		"Stop": ["echo done"],
+		"PreToolUse": [
+			{"matcher": "Bash|Write", "hooks": [{"command": "./guard.sh", "timeout": 30}, {"command": "./audit.sh"}]},
+			{"matcher": "Read", "hooks": [{"command": "./read-check.sh", "timeout": 10}]}
+		]
+	}`
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("unmarshal mixed config: %v", err)
+	}
+	if len(cfg[EventStop]) != 1 || cfg[EventStop][0].Command != "echo done" {
+		t.Fatalf("Stop hooks = %+v", cfg[EventStop])
+	}
+	if len(cfg[EventPreToolUse]) != 3 {
+		t.Fatalf("PreToolUse hooks = %+v", cfg[EventPreToolUse])
+	}
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	var roundTripped Config
+	if err := json.Unmarshal(encoded, &roundTripped); err != nil {
+		t.Fatalf("unmarshal round-tripped config (%s): %v", string(encoded), err)
+	}
+	got := roundTripped[EventPreToolUse]
+	if len(got) != 3 || got[0].Matcher != "Bash|Write" || got[0].Command != "./guard.sh" || got[0].Timeout != 30 ||
+		got[1].Matcher != "Bash|Write" || got[1].Command != "./audit.sh" || got[1].Timeout != 0 ||
+		got[2].Matcher != "Read" || got[2].Command != "./read-check.sh" || got[2].Timeout != 10 {
+		t.Fatalf("round-trip lost matcher/timeout: %+v (json=%s)", got, string(encoded))
+	}
+}
+
+func TestHookPayloadIncludesModelImagesAndStopActive(t *testing.T) {
+	dir := t.TempDir()
+	capture := filepath.Join(dir, "payload.json")
+	m := NewManager(Config{
+		EventUserPromptSubmit: []HookSpec{{Command: `cat > "$CAPTURE_FILE"`}},
+		EventStop:             []HookSpec{{Command: `cat > "$CAPTURE_FILE"`}},
+	}, Options{
+		SessionID: "s-model",
+		Workspace: dir,
+		Mode:      "auto",
+		Env:       []string{"CAPTURE_FILE=" + capture},
+	})
+	m.SetModel("kunyou/deepseek-v4.1-flash-1017", false)
+	m.UserPromptSubmit(context.Background(), "ocr this", ImageInput{
+		Path:      "ccdp-clipboard:1",
+		MediaType: "image/png",
+		FilePath:  "/tmp/fake.png",
+	})
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in Input
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Model != "kunyou/deepseek-v4.1-flash-1017" || in.ModelSupportsImages == nil || *in.ModelSupportsImages {
+		t.Fatalf("model payload = %q supports=%v, want false", in.Model, in.ModelSupportsImages)
+	}
+	if len(in.Images) != 1 || in.Images[0].Path != "ccdp-clipboard:1" || in.Images[0].FilePath != "/tmp/fake.png" {
+		t.Fatalf("images payload = %+v", in.Images)
+	}
+
+	m.Stop(context.Background(), true)
+	raw, err = os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stopIn Input
+	if err := json.Unmarshal(raw, &stopIn); err != nil {
+		t.Fatal(err)
+	}
+	if !stopIn.StopHookActive || stopIn.HookEventName != EventStop {
+		t.Fatalf("stop payload = %+v", stopIn)
 	}
 }

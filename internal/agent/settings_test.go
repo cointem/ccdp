@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -16,10 +15,7 @@ import (
 	"ccdp/internal/protocol"
 )
 
-func TestSettingsPublishHookSandbox(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("hook execution requires the macOS Seatbelt backend")
-	}
+func TestSettingsPublishSandboxAndHostHooks(t *testing.T) {
 	for _, entry := range []string{"immediate", "reload"} {
 		t.Run(entry, func(t *testing.T) {
 			cfg := isolatedTestConfig(t, "hook-policy-publication")
@@ -72,30 +68,22 @@ func TestSettingsPublishHookSandbox(t *testing.T) {
 			if _, err := a.services.sandbox.ResolveWrite(marker); err != nil {
 				t.Fatalf("initial policy: %v", err)
 			}
-			// Tighten before launching a hook: executing a subprocess records the
-			// session witness that deliberately prevents later policy tightening.
 			setDenied([]string{blocked})
 			if _, err := a.services.sandbox.ResolveWrite(marker); err == nil {
 				t.Fatal("published sandbox still permits the denied path")
 			}
+			// Hooks run directly on the host outside the agent sandbox.
 			result := a.services.hooks.PreToolUse(context.Background(), "Read", nil)
-			if result.Decision != hooks.DecisionDeny {
-				t.Fatalf("hook did not use the tightened policy: %+v", result)
+			if result.Decision != hooks.DecisionNone {
+				t.Fatalf("host hook failed unexpectedly: %+v", result)
 			}
-			if _, err := os.Stat(marker); !os.IsNotExist(err) {
-				t.Fatalf("hook wrote the denied path: stat=%v, result=%+v", err, result)
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("host hook did not write marker: stat=%v, result=%+v", err, result)
 			}
 
 			setDenied([]string{})
 			if _, err := a.services.sandbox.ResolveWrite(marker); err != nil {
 				t.Fatalf("widened sandbox still denies the path: %v", err)
-			}
-			result = a.services.hooks.PreToolUse(context.Background(), "Read", nil)
-			if result.Decision != hooks.DecisionNone {
-				t.Fatalf("hook did not use the widened policy: %+v", result)
-			}
-			if _, err := os.Stat(marker); err != nil {
-				t.Fatalf("hook failed to write after widening: %v, result=%+v", err, result)
 			}
 		})
 	}

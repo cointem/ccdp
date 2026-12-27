@@ -43,7 +43,6 @@ func TestContinueFalseIsStickyAcrossHookChain(t *testing.T) {
 func TestContinueFalseSurvivesLaterDecision(t *testing.T) {
 	for _, later := range []string{`exit 2`, `printf '%s' '{"decision":"allow","reason":"allow"}'`, `printf '%s' '{"decision":"ask","reason":"ask"}'`, `printf '%s' '{"decision":"deny","reason":"deny"}'`, `printf invalid`} {
 		opts := testOptions(t, t.TempDir())
-		opts.FailClosed = true
 		manager := NewManager(Config{EventPreToolUse: []HookSpec{{Command: `printf '%s' '{"continue":false,"reason":"stop"}'`}, {Command: later}}}, opts)
 		out := manager.PreToolUse(context.Background(), "Read", nil)
 		if out.Continue == nil || *out.Continue || out.Reason != "stop" {

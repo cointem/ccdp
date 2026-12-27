@@ -60,6 +60,11 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("mcp command = %#v", command)
 			}
 		}},
+		{line: "/hooks", check: func(t *testing.T, command protocol.Command) {
+			if command.Type != protocol.CommandQuery || command.Query == nil || command.Query.Kind != protocol.QueryHooks {
+				t.Fatalf("hooks command = %#v", command)
+			}
+		}},
 		{line: "/skills", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandQuery || command.Query == nil || command.Query.Kind != protocol.QuerySkills {
 				t.Fatalf("skills command = %#v", command)

@@ -169,6 +169,9 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 	case "mcp":
 		return m, m.runQuery(protocol.QueryMCP, "MCP report requested")
 
+	case "hooks":
+		return m, m.runQuery(protocol.QueryHooks, "hooks report requested")
+
 	case "init":
 		if len(args) != 0 {
 			m.pushLog("error", "usage: /init")

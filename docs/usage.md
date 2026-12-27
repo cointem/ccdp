@@ -112,6 +112,7 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
 
 - `api_key_env` 指定密钥环境变量；也可用 `api_key`，两者不能同时配置。
 - `context_window` 和 `max_output_tokens` 按模型配置，建议填写服务端支持的值。省略时分别使用 200000 和 32000；输出上限必须小于上下文窗口。
+- `input` 按模型声明输入模态（支持 `"text"`、`"image"`，省略时默认支持图片）。纯文本模型可配置 `"input": ["text"]`；向纯文本模型发送或切换包含图片的会话时，图片会自动降级为文本占位符，原图仍保留在历史中以便切回多模态模型后继续使用。
 - `fallback_model` 使用完整的 `provider/model`，在主模型失败时提供兜底。
 - `reasoning_effort` 默认 `medium`，可用 `/effort` 或 `--effort` 调整；`verbosity` 未配置时省略，可用 `/verbosity` 或 `--verbosity` 设置。
 - 设置变化影响后续请求；已经发出的请求使用自己的配置快照。不支持的参数会显示 API 错误。
@@ -278,7 +279,7 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 | Hooks | 配置文件的 `hooks`；支持工具调用、输入、压缩和会话生命周期事件 |
 | 自定义 shell 工具 | 配置文件的 `tools`；JSON 参数从 stdin 输入，stdout 返回结果 |
 
-项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp` 查看已加载扩展，`/providers` 查看注册的模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
+项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp`、`/hooks` 查看已加载扩展，`/providers` 查看注册的模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
 
 <details>
 <summary>MCP 和 Hooks 配置示例</summary>
@@ -317,7 +318,7 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 
 `sse` 连接优先使用 Streamable HTTP，初始化返回 404/405 时回退旧 SSE。`network_authorized` 授权连接服务器，每次工具操作仍受权限检查。MCP 支持工具目录热刷新与断连清理。
 
-Hooks 可通过 `{"decision":"ask"}` 请求审批、退出码 `2` 阻断操作、`{"continue":false}` 停止会话循环。
+Hooks 在宿主环境直接运行（不进 agent 沙箱，便于发系统通知、写全局日志或调用本机工具），用户级与已信任的项目级 Hooks 按事件合并执行，同一配置中可按事件混用简写 `["cmd"]` 与结构化 `[{"matcher": "...", "hooks": [...]}]`。stdin JSON 包含 `session_id`、`cwd`、`permission_mode`、`model`、`model_supports_images`、`hook_event_name`、`message` 等字段（`UserPromptSubmit` 附带冻结图片的 `images[].file_path`，`Stop` 在每轮回复结束时触发并附带 `stop_hook_active`）。stdout 返回统一扁平 JSON，包含 `decision`（`allow`/`ask`/`deny`/`block`）、`reason`、`continue`（`false` 停止循环）、`systemMessage`（向用户展示状态）和 `additionalContext`（工具后置结果追加，或以内部用户上下文注入当轮对话流而不改写顶层 `system`）。只有显式返回 `decision: "deny"/"block"` 或退出码 `2` 才会拦截；脚本异常、超时或输出非法 JSON 统一 fail-open（状态栏提示错误但不阻断流程）。
 
 </details>
 

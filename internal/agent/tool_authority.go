@@ -87,6 +87,9 @@ func (c *toolAuthority) ShellPreHook() hooks.Output {
 	out := c.agent.runHookWithJournal(ctx, hooks.EventPreToolUse, func(ctx context.Context) hooks.Output {
 		return c.agent.services.hooks.PreToolUse(ctx, c.call.Name, c.call.Arguments)
 	})
+	if out.SystemMessage != "" {
+		c.agent.emitStatus("%s", out.SystemMessage)
+	}
 	c.hookAsk = c.hookAsk || out.Decision == hooks.DecisionAsk
 	if out.Decision == hooks.DecisionDeny || out.Decision == hooks.DecisionBlock {
 		c.decisionSource = "hook"

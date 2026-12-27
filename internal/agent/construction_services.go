@@ -325,7 +325,18 @@ func (a *Agent) startSessionServices(rootCancel context.CancelFunc, isolated boo
 			return fmt.Errorf("inherit parent sandbox capability: %w", err)
 		}
 	}
-	a.services.hooks = hooks.NewManager(a.services.cfg.Hooks, hooks.Options{SessionID: a.conversation.sessionID, Workspace: a.services.cfg.Workspace, Mode: a.services.cfg.PermissionMode, Sandbox: a.services.sandbox, FailClosed: true})
+	activeModel := a.modelsState.selected().model
+	if activeModel == "" {
+		activeModel = a.services.cfg.Model
+	}
+	supportsImages := a.services.cfg.SupportsImagesFor(activeModel)
+	a.services.hooks = hooks.NewManager(a.services.cfg.Hooks, hooks.Options{
+		SessionID:           a.conversation.sessionID,
+		Workspace:           a.services.cfg.Workspace,
+		Mode:                a.services.cfg.PermissionMode,
+		Model:               activeModel,
+		ModelSupportsImages: config.BoolPtr(supportsImages),
+	})
 	a.services.mcp.SetSandbox(a.services.sandbox)
 	a.services.hooks.SetTranscript(a.services.cfg.SessionDir)
 	if err := a.services.sandbox.CheckExecution(); err != nil {
@@ -341,10 +352,25 @@ func (a *Agent) startSessionServices(rootCancel context.CancelFunc, isolated boo
 			a.abortConstruction(rootCancel, true)
 			return err
 		}
-		if hookOut := a.runHookWithJournal(a.lifecycle.rootCtx, hooks.EventSessionStart, func(hctx context.Context) hooks.Output {
+		hookOut := a.runHookWithJournal(a.lifecycle.rootCtx, hooks.EventSessionStart, func(hctx context.Context) hooks.Output {
 			return a.services.hooks.SessionStart(hctx)
-		}); hookOut.Decision == hooks.DecisionDeny || hookOut.Decision == hooks.DecisionBlock {
+		})
+		if hookOut.SystemMessage != "" {
+			a.emitStatus("%s", hookOut.SystemMessage)
+		}
+		if hookOut.Decision == hooks.DecisionDeny || hookOut.Decision == hooks.DecisionBlock || (hookOut.Continue != nil && !*hookOut.Continue) {
+			a.abortConstruction(rootCancel, true)
 			if err := a.persistenceFailure(); err != nil {
+				return err
+			}
+			reason := hookOut.Reason
+			if reason == "" {
+				reason = "blocked by SessionStart hook"
+			}
+			return fmt.Errorf("session start hook: %s", reason)
+		}
+		if strings.TrimSpace(hookOut.AdditionalContext) != "" {
+			if err := a.appendHistoryLockedForStep("", hookContextMessage(hookOut.AdditionalContext)); err != nil {
 				a.abortConstruction(rootCancel, true)
 				return err
 			}

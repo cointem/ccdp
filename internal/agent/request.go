@@ -51,6 +51,7 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 	history = sanitizeToolPairs(history)
 	msgs := make([]llm.ChatMessage, 0, len(history)+1)
 	msgs = append(msgs, llm.ChatMessage{Role: "system", Content: sys})
+	supportsImages := cfg.SupportsImagesFor(model)
 	var imageBytes int64
 
 	for _, m := range history {
@@ -58,6 +59,10 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 		case messages.RoleSystem:
 			msgs = append(msgs, llm.ChatMessage{Role: "system", Content: m.Content, ToolUpdate: messages.CloneToolUpdate(m.ToolUpdate)})
 		case messages.RoleUser:
+			if !supportsImages {
+				msgs = append(msgs, llm.ChatMessage{Role: "user", Content: omitImagesFromMessage(m)})
+				continue
+			}
 			// Multi-modal: canonical inputs use their frozen attachment blobs.
 			parts, used, hasImage, _ := a.imageContentPartsForMessage(m, maxAttachmentBytes-imageBytes)
 			if hasImage && len(parts) > 0 {
@@ -361,6 +366,31 @@ func imageMediaType(path string) string {
 	default:
 		return "application/octet-stream"
 	}
+}
+
+const unsupportedImagePlaceholder = "[Image omitted: current model does not support image input]"
+
+// omitImagesFromMessage replaces frozen image markdown markers with an explicit
+// text placeholder when the active model does not support image input. Session
+// history and attachment blobs stay untouched so switching back to a vision
+// model restores full visual context.
+func omitImagesFromMessage(message messages.Message) string {
+	if !message.ImagesFrozen {
+		return message.Content
+	}
+	matches := markdownImageRe.FindAllStringSubmatchIndex(message.Content, -1)
+	if len(matches) == 0 {
+		return message.Content
+	}
+	var sb strings.Builder
+	last := 0
+	for _, match := range matches {
+		sb.WriteString(message.Content[last:match[0]])
+		sb.WriteString(unsupportedImagePlaceholder)
+		last = match[1]
+	}
+	sb.WriteString(message.Content[last:])
+	return sb.String()
 }
 
 // imageContentPartsForMessage renders frozen attachment bytes into multi-modal content parts.

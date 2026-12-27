@@ -214,6 +214,7 @@ const (
 	QueryPermissions QueryKind = "permissions"
 	QueryMemory      QueryKind = "memory"
 	QueryMCP         QueryKind = "mcp"
+	QueryHooks       QueryKind = "hooks"
 	QueryProviders   QueryKind = "providers"
 	QuerySkills      QueryKind = "skills"
 	QueryStatus      QueryKind = "status"

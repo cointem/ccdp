@@ -981,7 +981,7 @@ func applyProjectSettings(dst, src *Config) {
 			dst.markSource("always_allow", src.SourceOf("always_allow"), srcReport.Fields["always_allow"].Path, true)
 		}
 		if src.IsExplicit("hooks") && projectOverrideAllowed(dst, "hooks") {
-			dst.Hooks = cloneHooks(src.Hooks)
+			dst.Hooks = mergeHooks(dst.Hooks, cloneHooksWithSource(src.Hooks, "project"))
 			dst.markSource("hooks", src.SourceOf("hooks"), srcReport.Fields["hooks"].Path, true)
 		}
 		if src.IsExplicit("tools") && projectOverrideAllowed(dst, "tools") {
