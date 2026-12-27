@@ -201,7 +201,10 @@ func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCoun
 		Turn: step.turn, Step: step.step, HistoryLen: len(step.history),
 	}
 	a.setPhase(protocol.PhaseStreaming)
-	res, streamErr := a.streamPrepared(ctx, purpose, prepared.call, metadata, func(delta string) {
+	var reads earlyReads
+	defer reads.discard()
+	streamCtx := llm.WithToolObserver(ctx, func() func(llm.ToolCall) { return reads.observe(ctx, a, step) })
+	res, streamErr := a.streamPrepared(streamCtx, purpose, prepared.call, metadata, func(delta string) {
 		addSegment("assistant", delta)
 		streamed.WriteString(delta)
 		a.emit(protocol.EventView{Kind: protocol.EventStream, Text: delta})
@@ -267,7 +270,7 @@ func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCoun
 		}
 		return stepOutcome{action: stepWait}
 	}
-	results, deferredEvents, toolErr := a.executeToolCallsForStep(calls, step, res)
+	results, deferredEvents, toolErr := a.executeToolCallsForStep(calls, step, res, reads.confirmed(res))
 	if err := a.persistenceFailure(); err != nil {
 		a.failTurnPersistence(err)
 		return stepOutcome{err: err}

@@ -1,0 +1,178 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ccdp/internal/llm"
+	"ccdp/internal/mcp"
+	"ccdp/internal/messages"
+	"ccdp/internal/permissions"
+	"ccdp/internal/plugin"
+	"ccdp/internal/tooling"
+)
+
+func TestNetworkReadScheduling(t *testing.T) {
+	a := capabilityTestAgent(t)
+	a.ensureRun()
+	j := toolJournalContextForStep(testToolStep(t, a))
+	for _, name := range []string{"WebFetch", mcp.ExaToolName(), "Edit", "Bash", "mcp__other__web_search_advanced_exa"} {
+		want := name == "WebFetch" || name == mcp.ExaToolName()
+		if a.toolCallIsReadOnly(j, messages.ToolCall{Name: name}) != want {
+			t.Errorf("wrong scheduling for %s", name)
+		}
+	}
+	// Rendezvous at the real admission boundary, denying both before any I/O.
+	arrived := make(chan string, 2)
+	release := make(chan struct{})
+	a.services.gohooks.AddPreTool(func(name string, _ map[string]any) (plugin.ToolDecision, string) {
+		arrived <- name
+		<-release
+		return plugin.DecisionDeny, "offline test"
+	})
+	calls := []messages.ToolCall{
+		{ID: "fetch", Name: "WebFetch", Arguments: map[string]any{"url": "https://example.invalid/"}},
+		{ID: "search", Name: mcp.ExaToolName(), Arguments: map[string]any{"query": "test"}},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = a.dispatchToolsForContext(calls, j)
+	}()
+	defer func() { close(release); <-done }()
+	for range calls {
+		select {
+		case <-arrived:
+		case <-time.After(3 * time.Second):
+			t.Fatal("network tools did not overlap")
+		}
+	}
+}
+
+func TestEarlyReadDelivery(t *testing.T) {
+	a := capabilityTestAgent(t)
+	a.ensureRun()
+	step := testToolStep(t, a)
+	path := filepath.Join(step.cfg.Workspace, "early.txt")
+	write := func(text string) {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("original")
+	var batch earlyReads
+	defer batch.discard()
+	call := llm.ToolCall{ID: "first", Function: llm.Function{Name: "Read", Arguments: `{"file_path":"early.txt"}`}}
+	res := llm.StreamResult{ToolCalls: []llm.ToolCall{call}}
+	calls, err := tooling.DecodeCalls(res.ToolCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() *earlyRead {
+		batch.observe(t.Context(), a, step)(call)
+		if len(batch.items) != 1 {
+			t.Fatal("no read scheduled")
+		}
+		item := batch.items[0]
+		<-item.done
+		if !item.ok || !strings.Contains(item.result.Text, "original") {
+			t.Fatalf("read failed: %+v", item)
+		}
+		if _, err := a.services.resources.Files.ObservedVersion(item.path); err == nil {
+			t.Fatal("uncommitted read visible")
+		}
+		return item
+	}
+	run()
+	j := toolJournalContextForStep(step)
+	j.reads = batch.confirmed(res)
+	ctx := a.services.resources.Context(t.Context(), step.cfg.Workspace, step.policy)
+	ctx.Args = calls[0].Arguments
+	write("updated file")
+	if _, ok := a.reuseRead(j, ctx); ok {
+		t.Fatal("stale read reused")
+	}
+	write("original")
+	item := run()
+	item.result.Text = "1\tfrom prefetch"
+	j.reads = batch.confirmed(res)
+	result := a.executeToolResultWithJournal(calls[0], j)
+	if result.IsError || !strings.Contains(result.Output, "from prefetch") || result.ObserveOutput == nil {
+		t.Fatalf("cache miss: %+v", result)
+	}
+	result.ObserveOutput(result.Output)
+	if got, err := a.services.resources.Files.ObservedVersion(item.path); err != nil || got != item.version {
+		t.Fatalf("delivery: %v %v", got, err)
+	}
+}
+
+func TestEarlyReadBarriersAndDiscard(t *testing.T) {
+	a := capabilityTestAgent(t)
+	a.ensureRun()
+	step := testToolStep(t, a)
+	step.cfg.MaxParallelTools = 2
+	var batch earlyReads
+	defer batch.discard()
+	ls := llm.ToolCall{ID: "ls", Function: llm.Function{Name: "LS", Arguments: "{}"}}
+	for _, name := range []string{"Edit", "Bash", "WebFetch", mcp.ExaToolName(), "RunCode"} {
+		emit := batch.observe(t.Context(), a, step)
+		emit(llm.ToolCall{ID: "other", Function: llm.Function{Name: name, Arguments: "{}"}})
+		emit(ls)
+		if len(batch.items) != 0 {
+			t.Fatalf("crossed %s", name)
+		}
+	}
+	emit := batch.observe(t.Context(), a, step)
+	emit(ls)
+	emit(llm.ToolCall{ID: "glob", Function: llm.Function{Name: "Glob", Arguments: `{"pattern":"*"}`}})
+	emit(llm.ToolCall{ID: "extra", Function: ls.Function})
+	if len(batch.items) != 2 {
+		t.Fatalf("pool size %d", len(batch.items))
+	}
+	for _, r := range batch.items {
+		<-r.done
+		if !r.ok {
+			t.Errorf("failed %s", r.call.Function.Name)
+		}
+	}
+	if batch.confirmed(llm.StreamResult{FinishReason: "length", ToolCalls: []llm.ToolCall{ls}}) != nil {
+		t.Fatal("kept truncated batch")
+	}
+	batch.observe(t.Context(), a, step)(ls)
+	if batch.confirmed(llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "different", Function: ls.Function}}}) != nil {
+		t.Fatal("kept mismatched batch")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	emit = batch.observe(ctx, a, step)
+	cancel()
+	emit(ls)
+	if len(batch.items) != 0 {
+		t.Fatal("scheduled after cancellation")
+	}
+	rg := llm.ToolCall{ID: "rg", Function: llm.Function{Name: "Rg", Arguments: `{"pattern":"needle"}`}}
+	batch.observe(t.Context(), a, step)(rg)
+	<-batch.items[0].done
+	if !batch.items[0].ok {
+		t.Fatal("Rg not prefetched")
+	}
+	remove := a.services.gohooks.AddPreTool(func(string, map[string]any) (plugin.ToolDecision, string) {
+		t.Error("ran hook speculatively")
+		return plugin.DecisionDeny, "deny"
+	})
+	batch.observe(t.Context(), a, step)(ls)
+	<-batch.items[0].done
+	if batch.items[0].ok {
+		t.Fatal("bypassed hook")
+	}
+	remove()
+	a.services.perms.SetPolicy(permissions.Policy{AlwaysDeny: []string{"LS"}})
+	batch.observe(t.Context(), a, step)(ls)
+	<-batch.items[0].done
+	if batch.items[0].ok {
+		t.Fatal("bypassed denial")
+	}
+}

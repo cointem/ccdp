@@ -279,7 +279,16 @@ func (c *Client) responsesStreamOnce(ctx context.Context, body []byte, onDelta f
 		id, name string
 		args     strings.Builder
 	}
+	blockDone := observeBlocks(ctx)
 	toolSlots := map[int]*slot{}
+	callAt := func(idx int) *ToolCall {
+		s := toolSlots[idx]
+		if s == nil {
+			return nil
+		}
+		args := s.args.String()
+		return &ToolCall{ID: s.id, Index: idx, Type: "function", Function: Function{Name: s.name, Arguments: ArgumentsJSON(args)}}
+	}
 	providerItems := map[int]json.RawMessage{}
 	thinking := &reasoningPhase{onDelta: onDelta}
 	var textBuffer, reasoningBuffer strings.Builder
@@ -424,6 +433,7 @@ loop:
 					s.args.WriteString(item.Arguments)
 				}
 			}
+			blockDone(ev.OutputIndex, callAt(ev.OutputIndex))
 		case "response.completed", "response.incomplete", "response.failed":
 			terminal = true
 			if ev.Response != nil {
@@ -463,15 +473,7 @@ loop:
 		if s.id == "" || s.name == "" {
 			continue
 		}
-		result.ToolCalls = append(result.ToolCalls, ToolCall{
-			ID:    s.id,
-			Index: idx,
-			Type:  "function",
-			Function: Function{
-				Name:      s.name,
-				Arguments: ArgumentsJSON(s.args.String()),
-			},
-		})
+		result.ToolCalls = append(result.ToolCalls, *callAt(idx))
 	}
 
 	if serr := scanner.Err(); serr != nil {

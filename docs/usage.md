@@ -152,6 +152,10 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
 
 `max_parallel_tools` 控制同一请求中的工具并发，`max_concurrent_agents` 控制运行中的普通子任务；默认均为 4，范围均为 1–16。修改会影响后续调度，不会中止已经运行的任务。
 
+同一批里的 WebFetch、官方 Exa 搜索和本地只读工具共享并发上限，结果按调用顺序返回。写文件、Bash 和普通 MCP 调用仍会等待前面的工具完成。
+
+使用 Responses 或 Anthropic Messages 流式接口时，主 Agent 收到完整的工具块就可以提前运行开头连续的 Read、Glob、Rg、LS，最多提前运行一批。需要审批或配置了 PreToolUse 钩子时，按常规流程执行。回复失败或截断时会丢弃预读结果。Chat Completions 仍在回复结束后调度工具。
+
 `bash_timeout_seconds` 设置前台命令的默认超时，后台命令默认不设执行期限。工具输出预算使用字节：`max_result_size_bytes` 限制单个结果，`max_tool_output_bytes_per_turn` 限制整轮结果。
 
 长输出通过 `ReadOutput(output_id, offset, limit)` 按字节续读，包括 WebFetch 全文和已结束命令的保留日志。停止进程或释放临时日志后，已保存的输出仍可读取；运行中的命令通过 `Process` 查看进度或发送输入。

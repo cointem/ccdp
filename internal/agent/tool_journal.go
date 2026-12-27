@@ -33,6 +33,7 @@ const (
 // toolJournalContext is frozen at the model-step boundary. Every dispatched
 // call records its execution facts, including calls inside Code Mode.
 type toolJournalContext struct {
+	reads          []*earlyRead
 	turnID         string
 	stepID         string
 	callIndex      int
@@ -405,12 +406,8 @@ func (a *Agent) persistToolDiscovery(version uint64, name, description string, p
 	return a.discoverToolsFromWorker(version, []session.ToolSchema{{ToolID: name, Version: fmt.Sprintf("catalog-%d", version), Description: description, Schema: schema}})
 }
 
-// toolCallIsReadOnly is deliberately conservative.  Only built-ins whose
-// registered effect is exactly read may share a dispatch pool.  Network,
-// process, delegate, plan, and unknown/custom tools are barriers: even when a
-// particular invocation happens to be harmless, the scheduler must not infer
-// that from a name it has not explicitly classified.  A barrier also gives
-// workspace/resource-owning tools an ordered happens-before edge.
+// Only classified implementations may share the bounded pool. A custom
+// tool shadowing a built-in name remains an exclusive invocation.
 func (a *Agent) toolCallIsReadOnly(jc toolJournalContext, call messages.ToolCall) bool {
 	tool, _ := jc.toolLease.Get(call.Name)
 	return invocationKind(tool, call.Arguments).Concurrent()

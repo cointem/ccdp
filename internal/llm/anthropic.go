@@ -552,7 +552,21 @@ func (c *Client) anthropicStreamOnce(ctx context.Context, body []byte, onDelta f
 		input    json.RawMessage
 		args     strings.Builder
 	}
+	blockDone := observeBlocks(ctx)
 	toolSlots := map[int]*slot{}
+	callAt := func(idx int) *ToolCall {
+		s := toolSlots[idx]
+		if s == nil {
+			return nil
+		}
+		// Some Messages endpoints supply the entire input in the start
+		// event. Once deltas arrive they are authoritative, even if truncated.
+		args := s.args.String()
+		if args == "" {
+			args = string(s.input)
+		}
+		return &ToolCall{ID: s.id, Index: idx, Type: "function", Function: Function{Name: s.name, Arguments: ArgumentsJSON(args)}}
+	}
 	providerBlocks := map[int]map[string]any{}
 	// The thinking phase ends when a non-thinking block (text/tool_use) starts,
 	// when the thinking block stops, or at message_delta — claude uses the first
@@ -697,6 +711,7 @@ loop:
 				}
 			}
 		case "content_block_stop":
+			blockDone(ev.Index, callAt(ev.Index))
 			// A thinking block ending also ends the thinking phase (a subsequent
 			// text/tool_use block starts in the same break).
 			thinking.end()
@@ -759,21 +774,7 @@ loop:
 		if s.id == "" || s.name == "" {
 			continue
 		}
-		// Some Messages endpoints supply the entire input in the start
-		// event. Once deltas arrive they are authoritative, even if truncated.
-		args := s.args.String()
-		if args == "" {
-			args = string(s.input)
-		}
-		result.ToolCalls = append(result.ToolCalls, ToolCall{
-			ID:    s.id,
-			Index: idx,
-			Type:  "function",
-			Function: Function{
-				Name:      s.name,
-				Arguments: ArgumentsJSON(args),
-			},
-		})
+		result.ToolCalls = append(result.ToolCalls, *callAt(idx))
 	}
 
 	if serr := scanner.Err(); serr != nil {

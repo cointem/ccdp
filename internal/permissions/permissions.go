@@ -65,7 +65,7 @@ const (
 	KindProcessStop
 )
 
-func (k ToolKind) Concurrent() bool { return k == KindRead || k == KindProcessRead }
+func (k ToolKind) Concurrent() bool { return k == KindRead || k == KindProcessRead || k == KindNetwork }
 
 func (k ToolKind) NeedsReview() bool {
 	return k == KindUnknown || k == KindWrite || k == KindShell || k == KindProcess || k == KindNetwork

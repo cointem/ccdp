@@ -394,12 +394,13 @@ func (a *Agent) toolDefsSnapshotFromLease(lease *tools.Lease) []llm.ToolDef {
 // returns them in call order with any events deferred while they were in
 // flight. A reply cut off by the token limit never executes its "salvaged" but
 // incomplete calls; those are returned as errors so the model re-issues them.
-func (a *Agent) executeToolCallsForStep(calls []messages.ToolCall, step stepRuntime, res llm.StreamResult) ([]tooling.Result, []protocol.EventView, error) {
+func (a *Agent) executeToolCallsForStep(calls []messages.ToolCall, step stepRuntime, res llm.StreamResult, reads []*earlyRead) ([]tooling.Result, []protocol.EventView, error) {
 	a.mu.Lock()
 	a.publications.deferToolEvents = true
 	a.publications.deferredToolEvents = nil
 	a.mu.Unlock()
 	journal := toolJournalContextForStep(step)
+	journal.reads = reads
 	var results []tooling.Result
 	var err error
 	if res.FinishReason == "length" && len(calls) > 0 {

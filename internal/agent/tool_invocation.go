@@ -205,6 +205,8 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 				execution.setStatus("unknown")
 				return finishToolOutput(err.Error(), true)
 			}
+		} else if cached, ok := a.reuseRead(journal, tctx); ok {
+			execution.result = cached
 		} else {
 			execution.result, err = tool.Execute(tctx, tctx.Args)
 		}
@@ -486,6 +488,9 @@ type toolInvocation struct {
 func (c toolInvocation) ReadOnly() bool { return c.agent.toolCallIsReadOnly(c.journal, c.call) }
 
 func (c toolInvocation) Execute() tooling.Result {
+	if i := c.journal.callIndex; i < len(c.journal.reads) {
+		<-c.journal.reads[i].done
+	}
 	a := c.agent
 	if a.interrupted() {
 		output := "interrupted before execution"
