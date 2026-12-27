@@ -14,7 +14,6 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/projectmemory"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
@@ -27,7 +26,7 @@ func newMemoryProviderAgent(t *testing.T, p llm.Provider, history bool) *Agent {
 	cfg.Workspace, cfg.SessionDir, cfg.ProjectMemoryDir = t.TempDir(), t.TempDir(), t.TempDir()
 	cfg.MemoryHistory, cfg.Model, cfg.PermissionMode = history, "memory-test", string(permissions.ModeAuto)
 	cfg.MaxTurns = 4
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(p)
 	registry.Route(cfg.Model, p.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

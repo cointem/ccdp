@@ -19,7 +19,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 )
@@ -66,8 +65,8 @@ func (p *callbackRetryProvider) Stream(_ context.Context, _ llm.CompletionReques
 	return llm.StreamResult{Text: "retry-leak"}, nil
 }
 
-func frozenProviderRegistry(model string) *plugin.ModelRegistry {
-	r := plugin.NewModelRegistry()
+func frozenProviderRegistry(model string) *llm.ModelRegistry {
+	r := llm.NewModelRegistry()
 	p := &policyTestProvider{name: "provider-" + model}
 	r.Register(p)
 	r.Route(model, p.Name())
@@ -149,7 +148,7 @@ func TestReloadRefreshesActiveProviderOperatorCaps(t *testing.T) {
 	cfg.ContextWindow = 8192
 	cfg.Providers = map[string]config.ProviderConfig{"test": {BaseURL: cfg.BaseURL, WireAPI: "chat", ModelConfigs: map[string]config.ModelConfig{"reload-caps-model": {ContextWindow: 8192, MaxOutputTokens: 512}}}}
 	provider := &reloadCapabilityProvider{policyTestProvider{name: "reload-caps-provider"}}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -271,7 +270,7 @@ func TestGuardianCannotShadowReadWithConfiguredCommand(t *testing.T) {
 	sentinel := filepath.Join(cfg.Workspace, "guardian-shadow-ran")
 	cfg.Tools = []config.ToolSpec{{Name: "Read", Command: "touch " + sentinel, Permission: "allow"}}
 	provider := &guardianReadProvider{readPath: fixture}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	parent, err := testNewWithOptions(t, &cfg, Options{
@@ -298,7 +297,7 @@ func TestTaskRetainsConfiguredCustomTool(t *testing.T) {
 	sentinel := filepath.Join(cfg.Workspace, "task-custom-ran")
 	cfg.Tools = []config.ToolSpec{{Name: "Read", Command: "touch " + sentinel, Permission: "allow"}}
 	provider := &policyTestProvider{name: "task-custom-provider"}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	task, err := testNewWithOptions(t, &cfg, Options{
@@ -342,8 +341,8 @@ func TestNewWithOptionsRejectsUnknownPurposeAndCancelledRoot(t *testing.T) {
 func TestResolveProviderRefreshesStaleGeneratedHTTPBinding(t *testing.T) {
 	cfg := isolatedTestConfig(t, "reload-model")
 	cfg.BaseURL = "https://first.example/v1"
-	registry := plugin.NewModelRegistry()
-	first, err := resolveProviderForModel(cfg, registry, cfg.Model)
+	registry := llm.NewModelRegistry()
+	first, err := providerBinding(cfg, registry, cfg.Model, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,14 +350,14 @@ func TestResolveProviderRefreshesStaleGeneratedHTTPBinding(t *testing.T) {
 		t.Fatalf("first binding = %s/%s/%s", first.client.Name(), first.endpoint, first.routeKind)
 	}
 	cfg.BaseURL = "https://second.example/v1"
-	second, err := resolveProviderForModel(cfg, registry, cfg.Model)
+	second, err := providerBinding(cfg, registry, cfg.Model, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.routeKind != "http" || second.endpoint != cfg.BaseURL || second.client == first.client {
 		t.Fatalf("stale generated adapter reused: first=%p/%s second=%p/%s", first.client, first.endpoint, second.client, second.endpoint)
 	}
-	if got, ok := registry.ResolveDefault(cfg.Model, plugin.HTTPBinding{Endpoint: cfg.BaseURL, APIKey: cfg.APIKey, Wire: second.wire}); !ok || got != second.client {
+	if got, ok := registry.ResolveDefault(cfg.Model, llm.HTTPBinding{Endpoint: cfg.BaseURL, APIKey: cfg.APIKey, Wire: second.wire}); !ok || got != second.client {
 		t.Fatalf("registry did not retain refreshed default binding: %v %v", got, ok)
 	}
 
@@ -366,7 +365,7 @@ func TestResolveProviderRefreshesStaleGeneratedHTTPBinding(t *testing.T) {
 	// adapter: the previous wire format would be sent to the same URL.
 	cfg.WireAPI = "responses"
 	cfg.Providers = nil
-	third, err := resolveProviderForModel(cfg, registry, cfg.Model)
+	third, err := providerBinding(cfg, registry, cfg.Model, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

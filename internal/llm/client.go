@@ -97,7 +97,7 @@ func RetryAfter(err error) (time.Duration, bool) {
 	return retryable.RetryAfter, true
 }
 
-// Provider is the model abstraction behind the plugin ModelRegistry (the pi
+// Provider is the model abstraction behind ModelRegistry (the pi
 // ModelRegistry idea). Any provider can be registered dynamically; the built-in
 // OpenAI-compatible client implements it, and third parties can drop in their
 // own by matching this surface.

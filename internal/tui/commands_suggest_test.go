@@ -9,7 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"ccdp/internal/commands"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 )
@@ -485,8 +484,8 @@ func TestSandboxCatalogIsPersistentDiagnosticWithRevokeUsage(t *testing.T) {
 	if !ok {
 		t.Fatal("sandbox command is missing from the TUI catalog")
 	}
-	if entry.Feedback != commands.FeedbackReport || !entry.Transcript || !entry.Mutation {
-		t.Fatalf("sandbox should report persistent diagnostics and support a mutating revoke action, got %#v", entry)
+	if !entry.Transcript {
+		t.Fatalf("sandbox diagnostics should stay in the transcript, got %#v", entry)
 	}
 	var names []string
 	for _, sub := range entry.Subcommands {

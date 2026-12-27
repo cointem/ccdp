@@ -3,9 +3,9 @@ package agent
 import (
 	"errors"
 
+	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -39,7 +39,7 @@ func (a *Agent) applySettingsCommand(cmd protocol.Command, mutate settingsMutato
 	sourceRevision := a.sequences.settingsRev
 	oldSandbox := a.services.sandbox
 	oldConfig := cloneConfig(a.services.cfg)
-	var frozenModels *plugin.ModelRegistry
+	var frozenModels *llm.ModelRegistry
 	if a.services.models != nil {
 		frozenModels = a.services.models.Freeze()
 	}
@@ -250,7 +250,7 @@ func (a *Agent) applySettingsSnapshot(target session.Settings, binding *modelBin
 	a.mu.Unlock()
 
 	if binding != nil {
-		a.registerBindingRoutes(*binding, routeCfg)
+		binding.register(a.services.models, routeCfg)
 	}
 	var policy *permissions.Policy
 	if permChanged {

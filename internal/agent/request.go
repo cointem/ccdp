@@ -96,12 +96,10 @@ func (a *Agent) buildRequestFromConfig(cfg config.Config, policy *sandbox.Sandbo
 	req := llm.CompletionRequest{
 		// The active model follows fallback switches and /model: the model
 		// name must match the endpoint the request is sent to.
-		Model:           model,
-		ReasoningEffort: cfg.ReasoningEffort,
-		Verbosity:       cfg.Verbosity,
-		Messages:        msgs,
-		Tools:           toolDefs,
-		Stream:          true,
+		Model:    model,
+		Messages: msgs,
+		Tools:    toolDefs,
+		Stream:   true,
 	}
 	applyGenerationRequest(cfg, &req)
 	if limit := cfg.MaxOutputTokensFor(model); limit > 0 {

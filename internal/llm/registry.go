@@ -1,12 +1,9 @@
-// Package plugin provides runtime LLM provider and model routing.
-package plugin
+package llm
 
 import (
 	"crypto/sha256"
 	"sort"
 	"sync"
-
-	"ccdp/internal/llm"
 )
 
 // ModelRegistry manages LLM providers and maps model names to them. Providers
@@ -21,7 +18,7 @@ type ModelRegistry struct {
 }
 
 type providerEntry struct {
-	provider llm.Provider
+	provider Provider
 	token    uint64
 }
 
@@ -52,7 +49,7 @@ func NewModelRegistry() *ModelRegistry {
 }
 
 // Register adds a provider under its own Name and returns a disposer.
-func (r *ModelRegistry) Register(p llm.Provider) func() {
+func (r *ModelRegistry) Register(p Provider) func() {
 	if r == nil || p == nil || p.Name() == "" {
 		return func() {}
 	}
@@ -152,7 +149,7 @@ func (r *ModelRegistry) RouteDefault(model, provider string, binding HTTPBinding
 // fingerprint and wire format still match. It is intentionally separate from
 // ResolveRoute, which resolves explicit plugin routes regardless of HTTP
 // configuration.
-func (r *ModelRegistry) ResolveDefault(model string, binding HTTPBinding) (llm.Provider, bool) {
+func (r *ModelRegistry) ResolveDefault(model string, binding HTTPBinding) (Provider, bool) {
 	if r == nil {
 		return nil, false
 	}
@@ -173,7 +170,7 @@ func (r *ModelRegistry) ResolveDefault(model string, binding HTTPBinding) (llm.P
 // and endpoint are needed by the agent to distinguish a generated HTTP route
 // from an explicit plugin route when a model's endpoint/key configuration is
 // reloaded. A stale generated route must not be reused for the new connection.
-func (r *ModelRegistry) ResolveRouteInfo(model string) (llm.Provider, string, string, bool) {
+func (r *ModelRegistry) ResolveRouteInfo(model string) (Provider, string, string, bool) {
 	if r == nil {
 		return nil, "", "", false
 	}
@@ -195,7 +192,7 @@ func (r *ModelRegistry) ResolveRouteInfo(model string) (llm.Provider, string, st
 // fallback. Agent request preparation uses this method whenever a model has a
 // configured endpoint so a different model cannot accidentally inherit another
 // provider's URL or credentials.
-func (r *ModelRegistry) ResolveRoute(model string) (llm.Provider, bool) {
+func (r *ModelRegistry) ResolveRoute(model string) (Provider, bool) {
 	p, _, _, ok := r.ResolveRouteInfo(model)
 	return p, ok
 }

@@ -19,7 +19,6 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -272,7 +271,7 @@ func TestProjectInputAuthorizationRejectsAliasesAndAllowsRetry(t *testing.T) {
 			}
 
 			provider := &formalCompletionProvider{}
-			models := plugin.NewModelRegistry()
+			models := llm.NewModelRegistry()
 			models.Register(provider)
 			models.Route(cfg.Model, provider.Name())
 			a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -567,7 +566,7 @@ func TestMarkdownImagesRespectReadPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &formalCompletionProvider{}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

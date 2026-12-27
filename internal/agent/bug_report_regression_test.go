@@ -15,7 +15,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -39,7 +38,7 @@ func TestResumeRestoresRuntimeSequences(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.SessionID = sessionID
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	b, err := newAgentWithOptions(&cfg, snapshot, Options{
@@ -300,7 +299,7 @@ func newLargeContextJournalRuntimeAgent(t *testing.T, provider llm.Provider) *Ag
 	cfg.PermissionMode = string(permissions.ModeAuto)
 	cfg.MaxTurns = 2
 	cfg.ContextWindow = 1_000_000
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(provider)
 	registry.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

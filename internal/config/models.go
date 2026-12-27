@@ -91,6 +91,41 @@ func rejectLegacyModelFields(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+// ResolvedModel is a transient input to provider construction. Never persist
+// its connection credentials in a session or a model binding.
+type ResolvedModel struct {
+	ResolvedProvider `json:"-"`
+	Model            string
+	APIModel         string
+	ContextWindow    int
+	MaxOutputTokens  int
+	Images           bool
+}
+
+// ResolveModel takes the connection and model limits from the same provider.
+func (c *Config) ResolveModel(model string) (ResolvedModel, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return ResolvedModel{}, fmt.Errorf("model is required")
+	}
+	if err := c.ValidateModelSelection(model); err != nil {
+		return ResolvedModel{}, err
+	}
+	id, p, served := c.servingProviderForModel(model)
+	apiModel := model
+	if served {
+		apiModel = strings.TrimPrefix(model, id+"/")
+	}
+	m := p.ModelConfigs[apiModel]
+	return ResolvedModel{
+		ResolvedProvider: c.resolveProvider(id, p, served),
+		Model:            model, APIModel: apiModel,
+		ContextWindow:   p.contextWindowFor(model, apiModel, c.ContextWindow),
+		MaxOutputTokens: m.outputLimit(),
+		Images:          m.SupportsImages(),
+	}, nil
+}
+
 // APIModelFor removes only a known provider prefix. API IDs may themselves
 // contain slashes (for example organization/model).
 func (c *Config) APIModelFor(model string) string {
@@ -101,14 +136,18 @@ func (c *Config) APIModelFor(model string) string {
 }
 
 func (c *Config) ModelConfigFor(model string) ModelConfig {
-	if _, p, ok := c.servingProviderForModel(model); ok {
-		return p.ModelConfigs[c.APIModelFor(model)]
+	if id, p, ok := c.servingProviderForModel(model); ok {
+		return p.ModelConfigs[strings.TrimPrefix(model, id+"/")]
 	}
 	return ModelConfig{}
 }
 
 func (c *Config) MaxOutputTokensFor(model string) int {
-	if n := c.ModelConfigFor(model).MaxOutputTokens; n > 0 {
+	return c.ModelConfigFor(model).outputLimit()
+}
+
+func (m ModelConfig) outputLimit() int {
+	if n := m.MaxOutputTokens; n > 0 {
 		return n
 	}
 	return DefaultMaxOutputTokens
@@ -121,17 +160,37 @@ func (c *Config) SupportsImagesFor(model string) bool {
 }
 
 func (c *Config) ReasoningEffortFor(model string) string {
-	if c.ReasoningEffort != "" {
-		return c.ReasoningEffort
+	effort := c.ReasoningEffort
+	if effort == "" {
+		effort = DefaultReasoningEffort
 	}
-	return DefaultReasoningEffort
+	if model != "" && model != c.Model && model == c.FallbackModel {
+		return c.CompatibleReasoningEffort(model, effort)
+	}
+	return effort
+}
+
+// CompatibleReasoningEffort preserves the requested effort for unknown models.
+// An explicitly empty profile disables the parameter.
+func (c *Config) CompatibleReasoningEffort(model, effort string) string {
+	levels := c.ReasoningEffortsFor(model)
+	if levels == nil || slices.Contains(levels, effort) {
+		return effort
+	}
+	if len(levels) == 0 {
+		return ""
+	}
+	if slices.Contains(levels, DefaultReasoningEffort) {
+		return DefaultReasoningEffort
+	}
+	return levels[0]
 }
 
 // ReasoningEffortsFor returns the model's selectable levels from least to most
 // effort. An explicitly empty profile overrides the built-in model profile.
 func (c *Config) ReasoningEffortsFor(model string) []string {
 	if levels := c.ModelConfigFor(model).SupportedReasoningEfforts; levels != nil {
-		var sorted []string
+		sorted := make([]string, 0, len(levels))
 		for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			if slices.Contains(levels, effort) {
 				sorted = append(sorted, effort)
@@ -229,10 +288,7 @@ func (c *Config) validateModelConfigs() error {
 			if m.ContextWindow != 0 && m.ContextWindow < 4000 {
 				return fmt.Errorf("providers.%s.models.%s.context_window must be at least 4000", id, name)
 			}
-			effectiveOutput := m.MaxOutputTokens
-			if effectiveOutput == 0 {
-				effectiveOutput = DefaultMaxOutputTokens
-			}
+			effectiveOutput := m.outputLimit()
 			if m.MaxOutputTokens < 0 || effectiveOutput >= c.ContextWindowFor(id+"/"+name) {
 				return fmt.Errorf("providers.%s.models.%s: max_output_tokens must be below context_window (default is %d); set a smaller per-model limit", id, name, DefaultMaxOutputTokens)
 			}

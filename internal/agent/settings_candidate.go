@@ -12,9 +12,9 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/execution"
 	"ccdp/internal/hooks"
+	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -51,7 +51,7 @@ func (a *Agent) prepareSettingsCandidate(workspace string) (*settingsCandidate, 
 	base := a.services.baseCfg.Clone()
 	store := a.services.trustStore
 	active := a.modelsState.selected()
-	var models *plugin.ModelRegistry
+	var models *llm.ModelRegistry
 	if a.services.models != nil {
 		models = a.services.models.Freeze()
 	}
@@ -313,7 +313,7 @@ func cloneHookConfig(src hooks.Config) hooks.Config {
 type settingsPreparation struct {
 	target         session.Settings
 	config         config.Config
-	models         *plugin.ModelRegistry
+	models         *llm.ModelRegistry
 	active         modelBinding
 	sourceRevision uint64
 	quiescence     *sandboxQuiescence

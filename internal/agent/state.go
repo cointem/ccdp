@@ -16,7 +16,6 @@ import (
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -53,10 +52,15 @@ type modelState struct {
 	primaryBinding  modelBinding
 	fallbackBinding modelBinding
 	usedFallback    bool
-	activeModel     string
 	// The active binding keeps model, endpoint/provider identity, and client as
 	// one immutable unit, swapped atomically when a model change applies.
 	activeBinding modelBinding
+}
+
+func (s *modelState) setPrimary(binding modelBinding) {
+	s.primaryBinding = binding
+	s.activeBinding = binding
+	s.usedFallback = false
 }
 
 // selected returns the user-selected primary binding, never a turn-scoped
@@ -81,33 +85,24 @@ func (s *modelState) activateFallback() (modelBinding, bool) {
 	}
 	s.usedFallback = true
 	fallback.version = s.activeBinding.version + 1
-	s.activeModel = fallback.model
 	s.activeBinding = fallback
 	return fallback, true
 }
 
 // restorePrimary clears any turn-scoped fallback override without bumping
 // binding version when the primary binding is already active.
-func (s *modelState) restorePrimary() (modelBinding, bool) {
+func (s *modelState) restorePrimary() {
 	wasFallback := s.usedFallback
 	s.usedFallback = false
 	primary := s.primaryBinding
 	if primary.client == nil {
-		return modelBinding{}, false
+		return
 	}
 	if !wasFallback && s.activeBinding.model == primary.model && s.activeBinding.client == primary.client {
-		return primary, false
+		return
 	}
 	primary.version = s.activeBinding.version + 1
-	s.activeModel = primary.model
 	s.activeBinding = primary
-	return primary, true
-}
-
-func (a *Agent) restorePrimaryBindingLocked() {
-	if primary, restored := a.modelsState.restorePrimary(); restored {
-		a.services.client = primary.client
-	}
 }
 
 // budgetState groups per-turn tool-output accounting (guarded by mu).
@@ -167,12 +162,11 @@ type sessionServices struct {
 	cfg             *config.Config
 	baseCfg         config.Config // user/CLI config before workspace overrides
 	trustStore      *config.TrustStore
-	client          llm.Provider
 	registry        *tools.Registry
 	perms           *permissions.Manager
 	hooks           *hooks.Manager
 	sandbox         *sandbox.Sandbox
-	models          *plugin.ModelRegistry
+	models          *llm.ModelRegistry
 	mcp             *mcp.Manager
 	skills          *skills.Store
 	coding          *codingState
@@ -301,8 +295,8 @@ type modelBinding struct {
 // httpBinding is the generated-route fingerprint for this binding. The
 // credential is deliberately not a binding field — callers read it from the
 // same config record that produced the endpoint and wire format.
-func (b modelBinding) httpBinding(apiKey string) plugin.HTTPBinding {
-	return plugin.HTTPBinding{Endpoint: b.endpoint, APIKey: apiKey, Wire: b.wire}
+func (b modelBinding) httpBinding(apiKey string) llm.HTTPBinding {
+	return llm.HTTPBinding{Endpoint: b.endpoint, APIKey: apiKey, Wire: b.wire}
 }
 
 type runtimeCommand struct {

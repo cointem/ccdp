@@ -16,7 +16,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tooling"
@@ -281,7 +280,7 @@ func TestReviewCancellationDuringGuardianHasNoWrite(t *testing.T) {
 	cfg.EnableGuardian = config.BoolPtr(true)
 	cfg.PermissionMode = "auto"
 	p := &reviewCancelGuardianProvider{}
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(p)
 	registry.Route(cfg.Model, p.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})
@@ -494,7 +493,7 @@ func TestWorkerInheritsNetworkBaseline(t *testing.T) {
 			cfg.NetworkProxy = "http://127.0.0.1:7897"
 			cfg.PermissionMode = string(permissions.ModeManual)
 			provider := &policyTestProvider{name: cfg.Model}
-			models := plugin.NewModelRegistry()
+			models := llm.NewModelRegistry()
 			models.Register(provider)
 			models.Route(cfg.Model, provider.Name())
 			parent, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

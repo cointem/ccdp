@@ -17,7 +17,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/replay"
@@ -52,7 +51,7 @@ func codeAgent(t *testing.T, code string, configure func(*config.Config)) (*Agen
 		args, _ := json.Marshal(map[string]any{"code": code})
 		return llm.StreamResult{FinishReason: "tool_calls", ToolCalls: []llm.ToolCall{{ID: "code-parent", Type: "function", Function: llm.Function{Name: "RunCode", Arguments: llm.ArgumentsJSON(args)}}}}, nil
 	}}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(p)
 	models.Route(cfg.Model, p.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

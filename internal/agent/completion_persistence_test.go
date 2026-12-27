@@ -21,7 +21,6 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -149,7 +148,7 @@ func formalHookAgent(t *testing.T, provider llm.Provider, hook hooks.HookSpec) *
 	t.Helper()
 	cfg := isolatedTestConfig(t, "formal-hook-model")
 	cfg.Hooks = hooks.Config{hooks.EventUserPromptSubmit: []hooks.HookSpec{hook}}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -234,7 +233,7 @@ func formalCompletionAgent(t *testing.T, provider *formalCompletionProvider) (*A
 	cfg := isolatedTestConfig(t, "formal-completion-model")
 	cfg.MaxTurns = 3
 	cfg.KeepAfterCompact = 4
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

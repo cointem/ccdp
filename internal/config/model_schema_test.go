@@ -19,6 +19,18 @@ func TestModelObjectSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	resolved, err := cfg.ResolveModel("first/same")
+	if err != nil || resolved.ID != "first" || resolved.APIKey != "test-secret" || resolved.Wire != "responses" || resolved.APIModel != "same" || resolved.ContextWindow != 1000000 || resolved.MaxOutputTokens != 16000 {
+		t.Fatal("resolved model mixed provider identity or limits", err)
+	}
+	encoded, err := json.Marshal(resolved)
+	if err != nil || strings.Contains(string(encoded), "test-secret") {
+		t.Fatal("resolved model must not serialize credentials", err)
+	}
+	nested, err := cfg.ResolveModel("second/org/model")
+	if err != nil || nested.APIModel != "org/model" || nested.ID != "second" {
+		t.Fatal("lost provider or nested API model", err)
+	}
 	if got := cfg.ResolveProvider("first/same"); got.ID != "first" || got.APIKey != "test-secret" || got.Wire != "responses" {
 		t.Fatal("wrong route")
 	}
@@ -32,7 +44,7 @@ func TestModelObjectSchema(t *testing.T) {
 		t.Fatal("model options lost")
 	}
 	for _, model := range []string{"same", "missing/same", "first/missing"} {
-		if cfg.ValidateModelSelection(model) == nil {
+		if _, err := cfg.ResolveModel(model); err == nil {
 			t.Fatalf("accepted %s", model)
 		}
 	}
@@ -43,7 +55,7 @@ func TestModelObjectSchema(t *testing.T) {
 	if cfg.MaxOutputTokensFor("first/same") != 16000 {
 		t.Fatal("mutable model config shared")
 	}
-	encoded, _ := json.Marshal(cfg.Providers)
+	encoded, _ = json.Marshal(cfg.Providers)
 	if strings.Contains(string(encoded), "test-secret") {
 		t.Fatal("env credential materialized in config")
 	}
@@ -123,6 +135,29 @@ func TestSupportedReasoningEffortsFollowTheSelectedModel(t *testing.T) {
 		clone := cfg.Clone()
 		if got := clone.SupportsReasoningEffort("gateway/"+tc.model, tc.level); got != tc.want {
 			t.Errorf("%s at %s: got %t, want %t", tc.model, tc.level, got, tc.want)
+		}
+	}
+}
+
+func TestFallbackReasoningProfile(t *testing.T) {
+	cfg := Default()
+	cfg.Model = "first/same"
+	cfg.FallbackModel = "second/same"
+	cfg.ReasoningEffort = "high"
+	for _, tc := range []struct {
+		levels []string
+		want   string
+	}{
+		{nil, "high"}, {[]string{}, ""}, {[]string{"low"}, "low"},
+		{[]string{"low", "medium"}, "medium"}, {[]string{"high", "low"}, "high"},
+		{[]string{"max", "low"}, "low"},
+	} {
+		cfg.Providers = map[string]ProviderConfig{"second": {ModelConfigs: map[string]ModelConfig{"same": {SupportedReasoningEfforts: tc.levels}}}}
+		if got := cfg.ReasoningEffortFor(cfg.FallbackModel); got != tc.want {
+			t.Fatalf("levels %#v: got %q want %q", tc.levels, got, tc.want)
+		}
+		if cfg.ReasoningEffortFor(cfg.Model) != "high" {
+			t.Fatal("fallback changed primary effort")
 		}
 	}
 }

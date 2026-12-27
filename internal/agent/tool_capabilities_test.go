@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"ccdp/internal/config"
+	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -110,7 +110,7 @@ func TestNewAgentDoesNotRestoreSessionCapabilityGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &policyTestProvider{name: cfg.Model}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	first, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -247,7 +247,7 @@ func TestSandboxSettingsChangeQuiescesAndDropsOldCapabilityGrants(t *testing.T) 
 func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *testing.T) {
 	cfg := isolatedTestConfig(t, "reload-tightening-model")
 	provider := &policyTestProvider{name: cfg.Model}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -295,7 +295,7 @@ func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *
 func TestSettingsCandidateCannotPublishAfterSandboxRevisionChanges(t *testing.T) {
 	cfg := isolatedTestConfig(t, "stale-sandbox-candidate-model")
 	provider := &policyTestProvider{name: cfg.Model}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -363,7 +363,7 @@ func TestExecuteToolCapabilityApprovalScopeAndRestore(t *testing.T) {
 	cfg := isolatedTestConfig(t, "capability-approval-chain")
 	cfg.NoSessionPersistence = false
 	provider := &policyTestProvider{name: cfg.Model}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})
@@ -467,7 +467,7 @@ func capabilityTestAgent(t *testing.T) *Agent {
 	t.Helper()
 	cfg := isolatedTestConfig(t, "capability-model")
 	provider := &policyTestProvider{name: cfg.Model}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

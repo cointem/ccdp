@@ -1,79 +1,15 @@
-package plugin
+package llm
 
 import (
 	"context"
 	"testing"
-
-	"ccdp/internal/llm"
-	"ccdp/internal/tools"
 )
-
-// ---------- Scoped tool registry ----------
-
-type stubTool struct{ name string }
-
-func (s *stubTool) Name() string        { return s.name }
-func (s *stubTool) Description() string { return "stub " + s.name }
-func (s *stubTool) Parameters() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{}}
-}
-func (s *stubTool) Execute(ctx *tools.Context, args map[string]any) (tools.Result, error) {
-	ctx = ctx.WithArgs(args)
-	text, err := func() (string, error) { return "ran " + s.name, nil }()
-	return tools.Result{Text: text}, err
-}
-
-func TestScopedToolRegistry(t *testing.T) {
-	reg := tools.NewRegistry()
-	base := &stubTool{name: "Base"}
-	override := &stubTool{name: "Base"} // same name, later scope
-	ext := &stubTool{name: "Ext"}
-
-	reg.RegisterIn("builtin", base)
-	reg.RegisterIn("plugin-x", override)
-	reg.RegisterIn("plugin-x", ext)
-
-	// Later scope wins on collision.
-	got, _ := reg.Get("Base")
-	if got != override {
-		t.Fatal("expected later scope to override earlier one")
-	}
-	if _, ok := reg.Get("Ext"); !ok {
-		t.Fatal("expected Ext to be visible")
-	}
-	if n := len(reg.Names()); n != 2 {
-		t.Fatalf("expected 2 names, got %d", n)
-	}
-
-	// Unregistering a scope removes all its tools.
-	reg.UnregisterScope("plugin-x")
-	if _, ok := reg.Get("Ext"); ok {
-		t.Fatal("Ext should be gone after scope removal")
-	}
-	if got, _ := reg.Get("Base"); got != base {
-		t.Fatal("Base should fall back to the builtin layer")
-	}
-}
-
-func TestRegisterDisposer(t *testing.T) {
-	reg := tools.NewRegistry()
-	dispose := reg.RegisterIn("tmp", &stubTool{name: "Tmp"})
-	if _, ok := reg.Get("Tmp"); !ok {
-		t.Fatal("tool should be registered")
-	}
-	dispose()
-	if _, ok := reg.Get("Tmp"); ok {
-		t.Fatal("tool should be gone after dispose")
-	}
-}
-
-// ---------- ModelRegistry ----------
 
 type fakeProvider struct{ name string }
 
 func (f *fakeProvider) Name() string { return f.name }
-func (f *fakeProvider) Stream(context.Context, llm.CompletionRequest, func(string)) (llm.StreamResult, error) {
-	return llm.StreamResult{}, nil
+func (f *fakeProvider) Stream(context.Context, CompletionRequest, func(string)) (StreamResult, error) {
+	return StreamResult{}, nil
 }
 
 func TestModelRegistryResolveRoute(t *testing.T) {

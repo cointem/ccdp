@@ -422,69 +422,43 @@ func (a *Agent) projectToolResults(jc toolJournalContext, calls []messages.ToolC
 	return projected.budget, projected.err
 }
 
-func (a *Agent) persistTurnStarted(turnID, stepID, inputID string) error {
+func (a *Agent) commitJournalEvent(transactionID string, event session.Event) error {
 	p := a.persistenceHandle()
 	if p == nil {
 		return a.toolJournalFailure(errors.New("agent: session persistence is unavailable"))
 	}
-	a.mu.Lock()
-	settingsRev, contextRev := a.sequences.settingsRev, a.sequences.contextRev
-	a.mu.Unlock()
 	if err := a.persistenceFailure(); err != nil {
 		return err
 	}
+	if _, err := p.CommitEvents(transactionID, event); err != nil {
+		return a.toolJournalFailure(fmt.Errorf("agent: persist %s: %w", event.Type(), err))
+	}
+	return nil
+}
+
+func (a *Agent) persistTurnStarted(turnID, stepID, inputID string) error {
+	a.mu.Lock()
+	settingsRev, contextRev := a.sequences.settingsRev, a.sequences.contextRev
+	a.mu.Unlock()
 	event := session.TurnStarted{TurnID: turnID, StepID: stepID, ContextRev: contextRev, SettingsRev: settingsRev}
 	if inputID != "" {
 		event.InputIDs = []string{inputID}
 	}
-	if _, err := p.Commit(session.Batch{TransactionID: "turn-started-" + turnID, Events: []session.Event{event}}); err != nil {
-		return a.toolJournalFailure(fmt.Errorf("agent: persist TurnStarted: %w", err))
-	}
-	return nil
+	return a.commitJournalEvent("turn-started-"+turnID, event)
 }
 
 func (a *Agent) persistTurnFinished(turnID, outcome, finishErr string, duration time.Duration) error {
-	p := a.persistenceHandle()
-	if p == nil {
-		return a.toolJournalFailure(errors.New("agent: session persistence is unavailable"))
-	}
 	durationMs := max(int64(1), duration.Milliseconds())
 	event := session.TurnFinished{TurnID: turnID, Outcome: outcome, Error: tooling.BoundedFactText(finishErr, toolFactPreviewBytes), DurationMs: durationMs}
-	if err := a.persistenceFailure(); err != nil {
-		return err
-	}
-	if _, err := p.Commit(session.Batch{TransactionID: "turn-finished-" + turnID, Events: []session.Event{event}}); err != nil {
-		return a.toolJournalFailure(fmt.Errorf("agent: persist TurnFinished: %w", err))
-	}
-	return nil
+	return a.commitJournalEvent("turn-finished-"+turnID, event)
 }
 
 func (a *Agent) persistApprovalRequested(request session.ApprovalRequest) error {
-	p := a.persistenceHandle()
-	if p == nil {
-		return a.toolJournalFailure(errors.New("agent: session persistence is unavailable"))
-	}
-	if err := a.persistenceFailure(); err != nil {
-		return err
-	}
-	if _, err := p.Commit(session.Batch{TransactionID: "approval-requested-" + request.ApprovalID, Events: []session.Event{session.ApprovalRequested{Request: request}}}); err != nil {
-		return a.toolJournalFailure(fmt.Errorf("agent: persist ApprovalRequested: %w", err))
-	}
-	return nil
+	return a.commitJournalEvent("approval-requested-"+request.ApprovalID, session.ApprovalRequested{Request: request})
 }
 
 func (a *Agent) persistApprovalResolved(resolution session.ApprovalResolution) error {
-	p := a.persistenceHandle()
-	if p == nil {
-		return a.toolJournalFailure(errors.New("agent: session persistence is unavailable"))
-	}
-	if err := a.persistenceFailure(); err != nil {
-		return err
-	}
-	if _, err := p.Commit(session.Batch{TransactionID: "approval-resolved-" + resolution.ApprovalID, Events: []session.Event{session.ApprovalResolved{Resolution: resolution}}}); err != nil {
-		return a.toolJournalFailure(fmt.Errorf("agent: persist ApprovalResolved: %w", err))
-	}
-	return nil
+	return a.commitJournalEvent("approval-resolved-"+resolution.ApprovalID, session.ApprovalResolved{Resolution: resolution})
 }
 
 func toolApprovalRequest(a *Agent, tc messages.ToolCall, reason string, capabilities []protocol.CapabilityRequest) session.ApprovalRequest {

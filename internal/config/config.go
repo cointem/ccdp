@@ -304,12 +304,17 @@ func (c *Config) servingProviderForModel(model string) (string, ProviderConfig, 
 // Empty per-provider fields inherit the top-level values, matching the historic
 // fallback semantics, but the choice of provider record is made once.
 func (c *Config) ResolveProvider(model string) ResolvedProvider {
+	id, p, ok := c.servingProviderForModel(model)
+	return c.resolveProvider(id, p, ok)
+}
+
+func (c *Config) resolveProvider(id string, p ProviderConfig, served bool) ResolvedProvider {
 	resolved := ResolvedProvider{Wire: "chat"}
 	baseURL, apiKey, wire := "", "", ""
 	if c != nil {
 		baseURL, apiKey, wire = c.BaseURL, c.APIKey, c.WireAPI
 	}
-	if id, p, ok := c.servingProviderForModel(model); ok {
+	if served {
 		resolved.ID = id
 		resolved.Served = true
 		if p.BaseURL != "" {
@@ -334,18 +339,24 @@ func (c *Config) ContextWindowFor(model string) int {
 	if c == nil {
 		return 0
 	}
-	if _, p, ok := c.servingProviderForModel(model); ok {
-		if n := p.ModelConfigs[c.APIModelFor(model)].ContextWindow; n > 0 {
-			return n
-		}
-		if window := p.ContextWindows[model]; window > 0 {
-			return window
-		}
-		if p.ContextWindow > 0 {
-			return p.ContextWindow
-		}
+	id, p, ok := c.servingProviderForModel(model)
+	if !ok {
+		return c.ContextWindow
 	}
-	return c.ContextWindow
+	return p.contextWindowFor(model, strings.TrimPrefix(model, id+"/"), c.ContextWindow)
+}
+
+func (p ProviderConfig) contextWindowFor(model, apiModel string, fallback int) int {
+	if n := p.ModelConfigs[apiModel].ContextWindow; n > 0 {
+		return n
+	}
+	if n := p.ContextWindows[model]; n > 0 {
+		return n
+	}
+	if p.ContextWindow > 0 {
+		return p.ContextWindow
+	}
+	return fallback
 }
 
 // WireFor returns the normalized wire format for a model. It is defined in

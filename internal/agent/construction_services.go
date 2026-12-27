@@ -12,9 +12,9 @@ import (
 	"ccdp/internal/codemode"
 	"ccdp/internal/config"
 	"ccdp/internal/hooks"
+	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -247,7 +247,7 @@ func validateResumeSession(cfg *config.Config, initial *archive.Snapshot) error 
 // primary/fallback provider bindings produced before the Agent literal exists.
 type extensionRegistries struct {
 	registry *tools.Registry
-	models   *plugin.ModelRegistry
+	models   *llm.ModelRegistry
 	// primaryBinding is always resolved; fallbackBinding is the zero binding when
 	// no fallback model is configured or when it could not be resolved.
 	primaryBinding  modelBinding
@@ -257,7 +257,7 @@ type extensionRegistries struct {
 // buildExtensionRegistries registers built-ins and resolves provider bindings.
 func buildExtensionRegistries(cfg *config.Config, opts Options, rootCancel context.CancelFunc) (*extensionRegistries, error) {
 	registry := tools.NewRegistry()
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	if opts.ProviderRegistry != nil {
 		models = opts.ProviderRegistry.Clone()
 	}
@@ -266,19 +266,11 @@ func buildExtensionRegistries(cfg *config.Config, opts Options, rootCancel conte
 		rootCancel()
 		return nil, resolveErr
 	}
-	client := primaryBinding.client
 	tools.RegisterBuiltins(registry, cfg.WebToolsEnabled())
 	if len(cfg.LanguageServers) == 0 {
 		registry.Unregister("builtin", "CodeNavigate")
 	}
-	// Preserve explicit routes supplied by the parent or caller.
-	if _, suppliedRoute := opts.ProviderRegistry.ResolveRoute(cfg.Model); !suppliedRoute {
-		models.Register(client)
-		models.RouteDefault(cfg.Model, client.Name(), primaryBinding.httpBinding(cfg.ResolveProvider(cfg.Model).APIKey))
-	}
-
-	// Fallback model (Claude's --fallback-model): built lazily, used only if
-	// the primary model's stream fails.
+	// Resolve the fallback now, but only activate it after a transient failure.
 	var fallbackBinding modelBinding
 	if cfg.FallbackModel != "" {
 		// An unresolvable fallback stays unavailable rather than failing

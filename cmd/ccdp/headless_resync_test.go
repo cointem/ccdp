@@ -10,7 +10,6 @@ import (
 	"ccdp/internal/agent"
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 )
 
@@ -38,7 +37,7 @@ func TestHeadlessStreamQueueLossRecovery(t *testing.T) {
 				cfg.EnableProjectMemory = false
 				cfg.Model = "audit-model"
 				p := &streamLossProvider{chunk: chunk, text: "MISSING-PREFIX-" + strings.Repeat("x", size)}
-				r := plugin.NewModelRegistry()
+				r := llm.NewModelRegistry()
 				r.Register(p)
 				r.Route(cfg.Model, p.Name())
 				a, err := agent.NewWithOptions(&cfg, agent.Options{EffectiveConfigFrozen: true, ProviderRegistry: r})

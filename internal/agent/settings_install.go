@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"ccdp/internal/codemode"
@@ -77,9 +76,7 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 	// durable settings admission; explicit plugin routes remain owned by their
 	// plugin and are represented by the binding itself.
 	if binding.client != nil && binding.routeKind == "http" && a.services.models != nil {
-		a.services.models.Register(binding.client)
-		a.services.models.RouteDefault(binding.model, binding.client.Name(),
-			binding.httpBinding(candidate.cfg.ResolveProvider(binding.model).APIKey))
+		binding.register(a.services.models, candidate.cfg)
 	}
 
 	// Registry registration is infallible after validation. Publish each
@@ -110,11 +107,7 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 	a.cancelDisabledMemoryHistoryLocked()
 	a.children.childSlots.setLimit(candidate.cfg.MaxConcurrentAgents)
 	if binding.client != nil {
-		a.modelsState.usedFallback = false
-		a.modelsState.activeBinding = binding
-		a.services.client = binding.client
-		a.modelsState.primaryBinding = binding
-		a.modelsState.activeModel = binding.model
+		a.modelsState.setPrimary(binding)
 	}
 	a.services.sandbox = candidate.sandbox
 	a.services.cfg.PermissionMode = string(candidate.mode)
@@ -180,12 +173,9 @@ func (a *Agent) reloadUserPreferences(cmd protocol.Command) protocol.Receipt {
 		model = saved.Model
 	}
 	cfg.Model = model
-	levels := cfg.ReasoningEffortsFor(model)
-	if len(levels) != 0 && !cfg.SupportsReasoningEffort(model, cfg.ReasoningEffortFor(model)) {
-		cfg.ReasoningEffort = config.DefaultReasoningEffort
-		if !slices.Contains(levels, cfg.ReasoningEffort) {
-			cfg.ReasoningEffort = levels[0]
-		}
+	effort := cfg.ReasoningEffortFor(model)
+	if compatible := cfg.CompatibleReasoningEffort(model, effort); compatible != "" && compatible != effort {
+		cfg.ReasoningEffort = compatible
 	}
 	binding, err := providerBinding(cfg, models, model, active.version+1)
 	if err != nil {
@@ -213,7 +203,7 @@ func (a *Agent) reloadUserPreferences(cmd protocol.Command) protocol.Receipt {
 	a.configuredModel, a.modelsState.fallbackBinding = saved.Model, fallback
 	a.sequences.settingsRev = nextRevision
 	a.mu.Unlock()
-	a.registerBindingRoutes(binding, cfg)
+	binding.register(a.services.models, cfg)
 	if updateMode {
 		a.syncSettingsPolicy(mode, nil)
 	} else {

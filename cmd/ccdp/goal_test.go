@@ -10,7 +10,6 @@ import (
 	"ccdp/internal/agent"
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 )
 
@@ -135,7 +134,7 @@ func TestHeadlessGoalRuntimeIntegration(t *testing.T) {
 	cfg.Model = "goal-model"
 	cfg.PermissionMode = "auto"
 	cfg.EnableProjectMemory = false
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(p)
 	registry.Route(cfg.Model, p.Name())
 	a, err := agent.NewWithOptions(&cfg, agent.Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

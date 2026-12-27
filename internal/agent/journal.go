@@ -278,8 +278,8 @@ func (a *Agent) sessionSettingsLocked() session.Settings {
 		settings.Model = a.activeModelLocked()
 	}
 	settings.Provider = selected.provider
-	if settings.Provider == "" && a.services.client != nil {
-		settings.Provider = a.services.client.Name()
+	if settings.Provider == "" && selected.client != nil {
+		settings.Provider = selected.client.Name()
 	}
 	settings.Endpoint = selected.endpoint
 	if settings.Endpoint == "" {

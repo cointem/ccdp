@@ -41,7 +41,7 @@ func (a *Agent) beginTurnLocked(label, text string) {
 	}
 	a.decisions.approvalCache = map[string]bool{}
 	a.budget.outputBudget, a.turnMemory.guardianUses = 0, 0
-	a.restorePrimaryBindingLocked()
+	a.modelsState.restorePrimary()
 }
 
 // interrupted reports whether the current turn was interrupted or stopped.
@@ -516,7 +516,7 @@ func (a *Agent) completeTurn(completion turnCompleted) {
 	} else {
 		a.lifecycle.phase = protocol.PhaseIdle
 	}
-	a.restorePrimaryBindingLocked()
+	a.modelsState.restorePrimary()
 	a.settleTurnLocked(turnID, saveErr)
 	a.mu.Unlock()
 	if saveErr != nil {

@@ -13,7 +13,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -35,27 +34,11 @@ func (a *Agent) applySetModel(cmd protocol.Command, owned ...bool) protocol.Rece
 	}, owned...)
 }
 
-// registerBindingRoutes publishes the resolved client and its route on the
-// model registry so the binding stays consistent for later requests.
-func (a *Agent) registerBindingRoutes(binding modelBinding, cfg config.Config) {
-	a.services.models.Register(binding.client)
-	if binding.routeKind == "http" {
-		a.services.models.RouteDefault(binding.model, binding.provider,
-			binding.httpBinding(cfg.ResolveProvider(binding.model).APIKey))
-	} else {
-		a.services.models.Route(binding.model, binding.provider)
-	}
-}
-
 func (a *Agent) applyBindingLocked(binding modelBinding) {
 	if binding.model != a.modelsState.activeBinding.model {
 		a.conversation.modelSwitchMsg = "# Model\nYou have been switched to the model \"" + binding.model + "\". Adjust your responses to its capabilities."
 	}
-	a.modelsState.usedFallback = false
-	a.modelsState.activeBinding = binding
-	a.services.client = binding.client
-	a.modelsState.primaryBinding = binding
-	a.modelsState.activeModel = binding.model
+	a.modelsState.setPrimary(binding)
 	a.services.cfg.Model = binding.model
 	a.services.baseCfg.Model = binding.model
 }
@@ -142,7 +125,7 @@ func (a *Agent) captureStepRuntime() (stepRuntime, *tools.Lease) {
 		catalogVersion: a.sequences.catalogVersion, sessionID: a.conversation.sessionID, sessionStartAt: a.conversation.sessionStartAt,
 		skillStore: a.services.skills, isolated: a.children.childState != nil, modelSwitchMsg: a.conversation.modelSwitchMsg, interruptNote: a.turnMemory.interruptNote, toolLease: lease, mcpLease: mcpLease}
 	step.policy = a.services.sandbox.Snapshot()
-	var frozenModels *plugin.ModelRegistry
+	var frozenModels *llm.ModelRegistry
 	if a.services.models != nil {
 		frozenModels = a.services.models.Freeze()
 	}

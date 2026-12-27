@@ -31,8 +31,8 @@ func TestDefaultCatalogHasStableCommandSurface(t *testing.T) {
 	if !catalog.ShouldTranscript("config", nil) {
 		t.Fatal("plain config should produce a report")
 	}
-	if entry, ok := catalog.Lookup("/transcript"); !ok || entry.Name != "transcript" || entry.Busy != BusyAllow || entry.Transcript || entry.Mutation {
-		t.Fatalf("transcript should be a read-only, transient transcript reader: %#v", entry)
+	if entry, ok := catalog.Lookup("/transcript"); !ok || entry.Name != "transcript" || entry.RejectWhenBusy || entry.Transcript {
+		t.Fatalf("transcript should be transient and available while busy: %#v", entry)
 	}
 	if got := catalog.Suggestions("pen"); len(got) != 1 || got[0] != "pending" {
 		t.Fatalf("suggestions = %#v, want pending", got)
@@ -66,5 +66,19 @@ func TestCatalogOwnsEntrySlices(t *testing.T) {
 	again, _ := catalog.Lookup("config")
 	if again.Aliases[0] != "old" || again.TransientSubcommands[0] != "set" {
 		t.Fatalf("lookup did not return a copy: %#v", again)
+	}
+}
+
+func TestBusyCommandAdmission(t *testing.T) {
+	catalog := Default()
+	for _, name := range []string{"compact", "rewind", "resume", "fork", "clear", "reload", "trust", "init"} {
+		if entry, ok := catalog.Lookup(name); !ok || !entry.RejectWhenBusy {
+			t.Errorf("/%s should be rejected while busy", name)
+		}
+	}
+	for _, name := range []string{"model", "effort", "mode", "pending", "context"} {
+		if entry, ok := catalog.Lookup(name); !ok || entry.RejectWhenBusy {
+			t.Errorf("/%s should remain available while busy", name)
+		}
 	}
 }

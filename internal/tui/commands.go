@@ -72,7 +72,7 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if entry, ok := commandCatalog.Lookup(cmd); ok && m.busy && entry.Busy == commands.BusyReject {
+	if entry, ok := commandCatalog.Lookup(cmd); ok && m.busy && entry.RejectWhenBusy {
 		m.pushStatus("/" + entry.Name + " is unavailable while the agent is busy")
 		return m, nil
 	}

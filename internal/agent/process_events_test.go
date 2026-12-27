@@ -16,7 +16,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -650,7 +649,7 @@ func TestToolOutputBudgetPreservesSessionArtifacts(t *testing.T) {
 				}
 				return llm.StreamResult{FinishReason: "tool_calls", ToolCalls: calls}, nil
 			}}
-			models := plugin.NewModelRegistry()
+			models := llm.NewModelRegistry()
 			models.Register(provider)
 			models.Route(cfg.Model, provider.Name())
 			a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

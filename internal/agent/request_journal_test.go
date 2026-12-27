@@ -18,7 +18,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -384,7 +383,7 @@ func newJournalRuntimeAgent(t *testing.T, provider llm.Provider) *Agent {
 	cfg.PermissionMode = string(permissions.ModeAuto)
 	cfg.AlwaysAllow = []string{"FormalAuditEffect"}
 	cfg.MaxTurns = 2
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(provider)
 	registry.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

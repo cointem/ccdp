@@ -16,7 +16,6 @@ import (
 
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -143,7 +142,7 @@ func TestSettledChildInputRetryDoesNotStartContinuation(t *testing.T) {
 				}}
 				cfg := isolatedTestConfig(t, provider.Name())
 				cfg.NoSessionPersistence = memory
-				models := plugin.NewModelRegistry()
+				models := llm.NewModelRegistry()
 				models.Register(provider)
 				models.Route(cfg.Model, provider.Name())
 				a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

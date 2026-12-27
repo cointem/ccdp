@@ -14,10 +14,10 @@ import (
 
 	"ccdp/internal/config"
 	"ccdp/internal/hooks"
+	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/tools"
@@ -95,7 +95,7 @@ type childStepSnapshot struct {
 	mcpLease      *mcp.StepLease
 	cfg           config.Config
 	binding       modelBinding
-	models        *plugin.ModelRegistry
+	models        *llm.ModelRegistry
 	registryNames []string
 	// Tools are immutable. The supervisor retains this exact MCP generation
 	// independently so notify children can outlive the parent step.
@@ -234,21 +234,10 @@ func childDecisionHooks(src hooks.Config) hooks.Config {
 // provider pointer is part of modelBinding, while the registry is only the
 // constructor's lookup surface; pinning both prevents a same-name route swap
 // from changing the child between parent stream and child construction.
-func pinChildProvider(source *plugin.ModelRegistry, cfg config.Config, binding modelBinding) *plugin.ModelRegistry {
-	var pinned *plugin.ModelRegistry
-	if source == nil {
-		pinned = plugin.NewModelRegistry()
-	} else {
-		pinned = source.Clone()
-	}
+func pinChildProvider(source *llm.ModelRegistry, cfg config.Config, binding modelBinding) *llm.ModelRegistry {
+	pinned := source.Clone()
 	if binding.client != nil && binding.provider != "" && binding.model != "" {
-		pinned.Register(binding.client)
-		if binding.routeKind == "http" {
-			pinned.RouteDefault(binding.model, binding.provider,
-				binding.httpBinding(cfg.ResolveProvider(binding.model).APIKey))
-		} else {
-			pinned.Route(binding.model, binding.provider)
-		}
+		binding.register(pinned, cfg)
 	}
 	return pinned.Freeze()
 }
@@ -435,7 +424,7 @@ func childOptionsFromParent(a *Agent, purpose string) (config.Config, Options, e
 // step boundary (or, for direct constructor callers, at the call boundary):
 // config, active binding, frozen catalog, tool-name set, permissions, and the
 // context the child runs under.
-func (a *Agent) childSourceSnapshot() (cfg config.Config, binding modelBinding, sourceModels *plugin.ModelRegistry, parentID string, registryNames []string, perms *permissions.Manager, parentCtx context.Context) {
+func (a *Agent) childSourceSnapshot() (cfg config.Config, binding modelBinding, sourceModels *llm.ModelRegistry, parentID string, registryNames []string, perms *permissions.Manager, parentCtx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cfg = cloneConfig(a.services.cfg)

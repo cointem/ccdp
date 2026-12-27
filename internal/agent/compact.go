@@ -47,9 +47,6 @@ func (a *Agent) compactContext(hctx context.Context) error {
 // recovery path. The caller must hold a.mu.
 func (a *Agent) compactFailureKeyLocked() string {
 	model := a.modelsState.activeBinding.model
-	if model == "" {
-		model = a.modelsState.activeModel
-	}
 	var contextWindow int
 	var compactThreshold float64
 	var keepAfterCompact int
@@ -302,9 +299,6 @@ func (a *Agent) summarizeWithLimit(ctx context.Context, span []messages.Message,
 	inputLimit := 6000 // per-message excerpt limit, also bounded in total below
 	a.mu.Lock()
 	binding := a.modelsState.activeBinding
-	if binding.model == "" {
-		binding.model = a.modelsState.activeModel
-	}
 	metadata := requestJournalMetadata{
 		Config:           cloneConfig(a.services.cfg),
 		SettingsRevision: a.sequences.settingsRev,

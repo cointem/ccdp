@@ -205,7 +205,6 @@ func (a *Agent) selectFallback() string {
 	if !ok {
 		return ""
 	}
-	a.services.client = fallback.client
 	return fallback.model
 }
 func (a *Agent) requestFallback() string {

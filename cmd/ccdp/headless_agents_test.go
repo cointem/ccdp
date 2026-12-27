@@ -13,7 +13,6 @@ import (
 	"ccdp/internal/agent"
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 )
 
@@ -65,7 +64,7 @@ func TestHeadlessWaitsForBackgroundDeliveryAndEmitsTypedChildEvents(t *testing.T
 			cfg.Model = "background-model"
 			cfg.PermissionMode = "auto"
 			cfg.EnableProjectMemory = false
-			registry := plugin.NewModelRegistry()
+			registry := llm.NewModelRegistry()
 			registry.Register(p)
 			registry.Route(cfg.Model, p.Name())
 			a, err := agent.NewWithOptions(&cfg, agent.Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})
@@ -187,7 +186,7 @@ func TestReviewHeadlessFailureWithChildReturnsFailure(t *testing.T) {
 	cfg.PermissionMode = "auto"
 	cfg.EnableProjectMemory = false
 	p := &reviewFailWithChildProvider{}
-	r := plugin.NewModelRegistry()
+	r := llm.NewModelRegistry()
 	r.Register(p)
 	r.Route(cfg.Model, p.Name())
 	a, err := agent.NewWithOptions(&cfg, agent.Options{EffectiveConfigFrozen: true, ProviderRegistry: r})

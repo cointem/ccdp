@@ -18,7 +18,6 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/projectmemory"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
@@ -398,7 +397,7 @@ func TestMemoryAccountingRecoversChildSettlingAfterParentSnapshot(t *testing.T) 
 		}
 		return llm.StreamResult{Text: "answer", PromptTokens: 7, CompletionTok: 3, FinishReason: "stop"}, nil
 	}}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: models})

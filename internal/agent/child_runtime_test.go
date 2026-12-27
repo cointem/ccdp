@@ -19,7 +19,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session/archive"
 	"ccdp/internal/tools"
@@ -51,7 +50,7 @@ func newChildRuntimeTestAgent(t *testing.T, p llm.Provider) (*Agent, config.Conf
 	cfg.EnableGuardian = config.BoolPtr(false)
 	cfg.EnableProjectMemory = false
 	cfg.MaxTurns = 4
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(p)
 	registry.Route(cfg.Model, p.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

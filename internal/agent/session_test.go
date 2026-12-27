@@ -20,7 +20,6 @@ import (
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -429,7 +428,7 @@ func TestNewConcurrentAgentsHaveUniqueSessionIDs(t *testing.T) {
 	cfg.NoSessionPersistence = true
 	cfg.EnableGuardian = config.BoolPtr(false)
 	cfg.EnableProjectMemory = false
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	provider := sessionIDTestProvider{}
 	models.Register(provider)
 	models.Route(cfg.Model, provider.Name())

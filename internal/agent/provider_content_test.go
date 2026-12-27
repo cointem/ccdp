@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,7 +17,6 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -116,7 +117,7 @@ func TestProviderContentAgentResumeAndFork(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.SessionID = id
-		registry := plugin.NewModelRegistry()
+		registry := llm.NewModelRegistry()
 		registry.Register(provider)
 		registry.Route(cfg.Model, provider.Name())
 		resumed, err := newAgentWithOptions(&cfg, snapshot, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})
@@ -162,7 +163,7 @@ func TestProviderContextBudgetAndAdapterRefresh(t *testing.T) {
 	cfg := isolatedTestConfig(t, "base-model")
 	cfg.ContextWindow = 200000
 	cfg.Providers = map[string]config.ProviderConfig{"other": {Models: []string{"step-5-preview", "small-model"}, ContextWindow: 800000, ContextWindows: map[string]int{"step-5-preview": 1000000, "small-model": 128000}}}
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	for _, tc := range []struct {
 		model  string
 		window int
@@ -172,7 +173,7 @@ func TestProviderContextBudgetAndAdapterRefresh(t *testing.T) {
 			p.ContextWindows[tc.model] = tc.window
 			cfg.Providers["other"] = p
 		}
-		route, err := resolveProviderForModel(cfg, registry, tc.model)
+		route, err := providerBinding(cfg, registry, tc.model, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -343,4 +344,59 @@ func installRequestPreparedFailure(t *testing.T, a *Agent) {
 	backend.mu.Lock()
 	backend.store = requestJournalFailEventStore{Store: backend.store, event: session.EventTypeRequestPrepared}
 	backend.mu.Unlock()
+}
+
+// Use the same API model ID on both endpoints so a registry collision or
+// stale primary request is observable on the wire.
+func TestFallbackUsesOwnProfileAndRestoresPrimary(t *testing.T) {
+	var attempts atomic.Int32
+	var primary, backup fakeLLM
+	server := func(key string, target *fakeLLM) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+key {
+				t.Error("request used the wrong provider credential")
+			}
+			if target == &primary && attempts.Add(1) <= runtimeProviderMaxRetries+1 {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			target.handler(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	cfg := isolatedTestConfig(t, "p/same")
+	cfg.FallbackModel = "b/same"
+	cfg.ReasoningEffort = "high"
+	cfg.Providers = map[string]config.ProviderConfig{
+		"p": {BaseURL: server("main", &primary), APIKey: "main", WireAPI: "chat", ModelConfigs: map[string]config.ModelConfig{"same": {ContextWindow: 100000, SupportedReasoningEfforts: []string{"high"}}}},
+		"b": {BaseURL: server("backup", &backup), APIKey: "backup", WireAPI: "chat", ModelConfigs: map[string]config.ModelConfig{"same": {ContextWindow: 64000, MaxOutputTokens: 4096, SupportedReasoningEfforts: []string{"low"}}}},
+	}
+	a, err := testNew(t, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, id := range []string{"one", "two"} {
+		receipt, err := a.Submit(context.Background(), protocol.NewSubmitInput(protocol.CommandID(id), protocol.SessionID(a.SessionID()), protocol.InputID(id), "hello", protocol.InputSteer))
+		if err != nil || receipt.Rejected() {
+			t.Fatalf("submit: %+v %v", receipt, err)
+		}
+		if v := waitJournalRuntimeIdle(t, a); v.LastTurn.Status != protocol.TurnSucceeded {
+			t.Fatalf("turn %s: %+v", id, v.LastTurn)
+		}
+	}
+	check := func(f *fakeLLM, effort string, limit int) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.requests) != 1 {
+			t.Fatalf("expected one successful %s request, got %d", effort, len(f.requests))
+		}
+		q := f.requests[0]
+		if q["model"] != "same" || q["reasoning_effort"] != effort || q["max_tokens"] != float64(limit) {
+			t.Fatalf("expected %s/%d, got model=%v effort=%v max_tokens=%v", effort, limit, q["model"], q["reasoning_effort"], q["max_tokens"])
+		}
+	}
+	check(&backup, "low", 4096)
+	check(&primary, "high", config.DefaultMaxOutputTokens)
 }

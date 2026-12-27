@@ -477,9 +477,6 @@ func (a *Agent) activeModelLocked() string {
 	if a.modelsState.activeBinding.model != "" {
 		return a.modelsState.activeBinding.model
 	}
-	if a.modelsState.activeModel != "" {
-		return a.modelsState.activeModel
-	}
 	if a.services.cfg != nil {
 		return a.services.cfg.Model
 	}

@@ -249,3 +249,47 @@ func TestResourcesOwnSessionExecutionScratch(t *testing.T) {
 		t.Fatalf("session scratch still exists after close: %v", err)
 	}
 }
+
+func TestScopedToolRegistry(t *testing.T) {
+	reg := NewRegistry()
+	base := &definitionTool{name: "Base"}
+	override := &definitionTool{name: "Base"} // same name, later scope
+	ext := &definitionTool{name: "Ext"}
+
+	reg.RegisterIn("builtin", base)
+	reg.RegisterIn("plugin-x", override)
+	reg.RegisterIn("plugin-x", ext)
+
+	// Later scope wins on collision.
+	got, _ := reg.Get("Base")
+	if got != override {
+		t.Fatal("expected later scope to override earlier one")
+	}
+	if _, ok := reg.Get("Ext"); !ok {
+		t.Fatal("expected Ext to be visible")
+	}
+	if n := len(reg.Names()); n != 2 {
+		t.Fatalf("expected 2 names, got %d", n)
+	}
+
+	// Unregistering a scope removes all its tools.
+	reg.UnregisterScope("plugin-x")
+	if _, ok := reg.Get("Ext"); ok {
+		t.Fatal("Ext should be gone after scope removal")
+	}
+	if got, _ := reg.Get("Base"); got != base {
+		t.Fatal("Base should fall back to the builtin layer")
+	}
+}
+
+func TestRegisterDisposer(t *testing.T) {
+	reg := NewRegistry()
+	dispose := reg.RegisterIn("tmp", &definitionTool{name: "Tmp"})
+	if _, ok := reg.Get("Tmp"); !ok {
+		t.Fatal("tool should be registered")
+	}
+	dispose()
+	if _, ok := reg.Get("Tmp"); ok {
+		t.Fatal("tool should be gone after dispose")
+	}
+}

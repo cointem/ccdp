@@ -11,10 +11,10 @@ import (
 
 	"ccdp/internal/changes"
 	"ccdp/internal/config"
+	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -142,7 +142,6 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 		services: sessionServices{
 			baseCfg:    baseCfg,
 			trustStore: cfg.TrustStore,
-			client:     host.primaryBinding.client,
 			registry:   host.registry,
 			mcp:        mcp.NewManager(),
 			perms:      cfg.PermManager(),
@@ -398,7 +397,7 @@ type Options struct {
 	Supervisor            *SessionSupervisor
 	RootContext           context.Context
 	EffectiveConfigFrozen bool
-	ProviderRegistry      *plugin.ModelRegistry
+	ProviderRegistry      *llm.ModelRegistry
 	Permissions           *permissions.Manager
 	NonInteractive        bool
 	ReadOnlyWorkspace     bool

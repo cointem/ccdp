@@ -9,27 +9,6 @@ import (
 	"strings"
 )
 
-// Feedback describes how a command's result is presented by a client.
-type Feedback string
-
-const (
-	FeedbackReport    Feedback = "report"
-	FeedbackSelector  Feedback = "selector"
-	FeedbackNotice    Feedback = "notice"
-	FeedbackOperation Feedback = "operation"
-)
-
-// BusyRule describes admission while a session has an active operation.  The
-// runtime remains authoritative; this value is only used by clients to give
-// an early, consistent explanation and to select an appropriate presentation.
-type BusyRule string
-
-const (
-	BusyAllow  BusyRule = "allow"
-	BusyReject BusyRule = "reject"
-	BusyQueue  BusyRule = "queue"
-)
-
 // Subcommand describes one structured subcommand for level-2 completion and
 // argument hints.
 type Subcommand struct {
@@ -49,11 +28,9 @@ type Entry struct {
 	ArgHint              string
 	NeedsArgs            bool
 	Subcommands          []Subcommand
-	Feedback             Feedback
-	Busy                 BusyRule
+	RejectWhenBusy       bool
 	Transcript           bool
 	TransientSubcommands []string
-	Mutation             bool
 }
 
 // Catalog is an immutable command directory after construction. Methods
@@ -85,12 +62,6 @@ func New(entries []Entry) Catalog {
 		e.Name = name
 		e.Aliases = normalizeNames(src.Aliases)
 		e.TransientSubcommands = normalizeNames(src.TransientSubcommands)
-		if e.Feedback == "" {
-			e.Feedback = FeedbackReport
-		}
-		if e.Busy == "" {
-			e.Busy = BusyAllow
-		}
 		if _, exists := c.byName[name]; exists {
 			continue
 		}
@@ -389,13 +360,13 @@ func prefixed(names []string) []string {
 // commands first.
 func Default() Catalog {
 	return New([]Entry{
-		{Name: "model", Help: "切换当前模型", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "effort", Help: "调整推理强度 (Reasoning Effort)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "mode", Help: "切换审批模式 (auto / manual)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "context", Help: "查看上下文窗口占用与累计 Token", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "compact", Help: "立即压缩当前对话上下文", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "model", Help: "切换当前模型"},
+		{Name: "effort", Help: "调整推理强度 (Reasoning Effort)"},
+		{Name: "mode", Help: "切换审批模式 (auto / manual)"},
+		{Name: "context", Help: "查看上下文窗口占用与累计 Token", Transcript: true},
+		{Name: "compact", Help: "立即压缩当前对话上下文", RejectWhenBusy: true},
 		{
-			Name: "review", Help: "审查代码改动", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
+			Name: "review", Help: "审查代码改动", Transcript: true,
 			Subcommands: []Subcommand{
 				{Name: "uncommitted", Help: "审查当前未提交改动"},
 				{Name: "staged", Help: "审查暂存区 (staged) 改动"},
@@ -407,7 +378,7 @@ func Default() Catalog {
 			},
 		},
 		{
-			Name: "rewind", Help: "管理检查点或回退对话历史", ArgHint: "[list|create|prepare|apply|recover|<n>]", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true,
+			Name: "rewind", Help: "管理检查点或回退对话历史", ArgHint: "[list|create|prepare|apply|recover|<n>]", RejectWhenBusy: true,
 			Subcommands: []Subcommand{
 				{Name: "list", Help: "列出当前会话的恢复点"},
 				{Name: "create", ArgHint: "[说明]", Help: "手动创建完整工作区检查点"},
@@ -416,19 +387,19 @@ func Default() Catalog {
 				{Name: "recover", ArgHint: "<plan-id>", Help: "继续未完成的恢复计划", NeedsArgs: true},
 			},
 		},
-		{Name: "diff", Help: "查看工作区 git diff", ArgHint: "[path...]", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "agents", Help: "浏览子 Agent 状态、进度与待审批项", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "diff", Help: "查看工作区 git diff", ArgHint: "[path...]", Transcript: true},
+		{Name: "agents", Help: "浏览子 Agent 状态、进度与待审批项"},
 		{
-			Name: "agent", Help: "查看或控制子 Agent", ArgHint: "<id|root|parent|stop-tree>", Busy: BusyAllow,
+			Name: "agent", Help: "查看或控制子 Agent", ArgHint: "<id|root|parent|stop-tree>",
 			Subcommands: []Subcommand{
 				{Name: "root", Help: "返回主 Agent 会话"},
 				{Name: "parent", Help: "返回上级 Agent 会话"},
 				{Name: "stop-tree", Help: "停止主任务与全部子任务"},
 			},
 		},
-		{Name: "pending", Help: "打开待处理的审批或提问", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "pending", Help: "打开待处理的审批或提问"},
 		{
-			Name: "goal", Help: "设置或管理持续推进目标", ArgHint: "[目标|pause|resume|edit|budget|clear]", Feedback: FeedbackReport, Transcript: true, TransientSubcommands: []string{"pause", "resume", "clear", "budget"}, Busy: BusyAllow, Mutation: true,
+			Name: "goal", Help: "设置或管理持续推进目标", ArgHint: "[目标|pause|resume|edit|budget|clear]", Transcript: true, TransientSubcommands: []string{"pause", "resume", "clear", "budget"},
 			Subcommands: []Subcommand{
 				{Name: "pause", Help: "暂停当前持续目标与子任务"},
 				{Name: "resume", Help: "恢复已暂停的持续目标"},
@@ -437,14 +408,14 @@ func Default() Catalog {
 				{Name: "clear", Help: "停止并清除当前持续目标"},
 			},
 		},
-		{Name: "tasks", Help: "显示或隐藏当前任务清单", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "transcript", Help: "打开完整转录阅读器（支持搜索与复制）", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "resume", Help: "恢复历史会话", ArgHint: "[session-id]", Feedback: FeedbackSelector, Busy: BusyReject, Mutation: true},
-		{Name: "fork", Help: "从指定消息分支出新会话", ArgHint: "[n]", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "clear", Help: "清空当前对话历史", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "tasks", Help: "显示或隐藏当前任务清单"},
+		{Name: "transcript", Help: "打开完整转录阅读器（支持搜索与复制）"},
+		{Name: "resume", Help: "恢复历史会话", ArgHint: "[session-id]", RejectWhenBusy: true},
+		{Name: "fork", Help: "从指定消息分支出新会话", ArgHint: "[n]", RejectWhenBusy: true},
+		{Name: "clear", Help: "清空当前对话历史", RejectWhenBusy: true},
 		{
-			Name: "memory", Help: "管理长期自动记忆", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
-			TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "tidy", "history", "extract"}, Mutation: true,
+			Name: "memory", Help: "管理长期自动记忆", Transcript: true,
+			TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "tidy", "history", "extract"},
 			Subcommands: []Subcommand{
 				{Name: "on", Help: "开启自动读写记忆"},
 				{Name: "readonly", Help: "设为只读记忆模式"},
@@ -460,7 +431,7 @@ func Default() Catalog {
 			},
 		},
 		{
-			Name: "sandbox", Help: "查看或调整 Seatbelt 沙箱目录策略", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, Mutation: true,
+			Name: "sandbox", Help: "查看或调整 Seatbelt 沙箱目录策略", Transcript: true,
 			Subcommands: []Subcommand{
 				{Name: "add", ArgHint: "<dir>", Help: "增加可读写目录授权", NeedsArgs: true},
 				{Name: "add --read-only", ArgHint: "<dir>", Help: "增加只读目录授权", NeedsArgs: true},
@@ -469,30 +440,30 @@ func Default() Catalog {
 			},
 		},
 		{
-			Name: "permissions", Help: "查看或管理权限规则 (allow / deny)", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
-			TransientSubcommands: []string{"allow", "deny", "remove"}, Mutation: true,
+			Name: "permissions", Help: "查看或管理权限规则 (allow / deny)", Transcript: true,
+			TransientSubcommands: []string{"allow", "deny", "remove"},
 			Subcommands: []Subcommand{
 				{Name: "allow", ArgHint: "<规则>", Help: "添加始终允许规则（如 Bash:go test *）", NeedsArgs: true},
 				{Name: "deny", ArgHint: "<规则>", Help: "添加始终拒绝规则", NeedsArgs: true},
 				{Name: "remove", ArgHint: "<allow|deny> <规则>", Help: "移除已有权限规则", NeedsArgs: true},
 			},
 		},
-		{Name: "mcp", Help: "查看已连接的 MCP 服务与工具", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "hooks", Help: "浏览已配置的生命周期 Hooks", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "skills", Help: "列出可用 Skills", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "config", Help: "查看当前生效的运行时配置", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "doctor", Help: "运行环境与沙箱自检", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "reload", Help: "重新加载项目 .ccdp/settings.json", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "mcp", Help: "查看已连接的 MCP 服务与工具", Transcript: true},
+		{Name: "hooks", Help: "浏览已配置的生命周期 Hooks"},
+		{Name: "skills", Help: "列出可用 Skills", Transcript: true},
+		{Name: "config", Help: "查看当前生效的运行时配置", Transcript: true},
+		{Name: "doctor", Help: "运行环境与沙箱自检", Transcript: true},
+		{Name: "reload", Help: "重新加载项目 .ccdp/settings.json", RejectWhenBusy: true},
 		{
-			Name: "trust", Help: "信任或撤销信任当前项目配置", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true,
+			Name: "trust", Help: "信任或撤销信任当前项目配置", RejectWhenBusy: true,
 			Subcommands: []Subcommand{
 				{Name: "revoke", Help: "撤销当前项目的配置信任"},
 			},
 		},
-		{Name: "verbosity", Help: "调整回答详细程度 (Verbosity)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "export", Help: "将当前对话导出为 Markdown", ArgHint: "[path]", Feedback: FeedbackOperation, Busy: BusyAllow, Mutation: true},
-		{Name: "init", Help: "在工作区创建 AGENTS.md 项目指令文件", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "help", Aliases: []string{"?"}, Help: "显示命令与快捷键帮助", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "quit", Aliases: []string{"exit"}, Help: "退出 ccdp", Feedback: FeedbackNotice, Busy: BusyAllow},
+		{Name: "verbosity", Help: "调整回答详细程度 (Verbosity)"},
+		{Name: "export", Help: "将当前对话导出为 Markdown", ArgHint: "[path]"},
+		{Name: "init", Help: "在工作区创建 AGENTS.md 项目指令文件", RejectWhenBusy: true},
+		{Name: "help", Aliases: []string{"?"}, Help: "显示命令与快捷键帮助", Transcript: true},
+		{Name: "quit", Aliases: []string{"exit"}, Help: "退出 ccdp"},
 	})
 }

@@ -12,7 +12,6 @@ import (
 
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -78,7 +77,7 @@ func TestSupervisorMemoryContinueRetainsHistoryAndCommandIdentity(t *testing.T) 
 	cfg.NoSessionPersistence = true
 	cfg.Model = "memory-model"
 	cfg.PermissionMode = "auto"
-	registry := plugin.NewModelRegistry()
+	registry := llm.NewModelRegistry()
 	registry.Register(p)
 	registry.Route(cfg.Model, p.Name())
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: registry})

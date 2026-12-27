@@ -22,7 +22,6 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/tools"
@@ -135,9 +134,7 @@ func TestTurnAdmissionCancellationIsNotClearedByRunTurn(t *testing.T) {
 			}
 			ag.mu.Lock()
 			binding := modelBinding{model: "cancel-model", provider: client.Name(), endpoint: server.URL, client: client, version: 1}
-			ag.services.client = client
 			ag.modelsState.primaryBinding = binding
-			ag.modelsState.activeModel = "cancel-model"
 			// This locked state is the deterministic barrier between input
 			// admission and the new goroutine's first cancellation check.
 			ag.modelsState.activeBinding = binding
@@ -705,7 +702,6 @@ func TestActiveFallbackControlsCompactionAndSummaryBudget(t *testing.T) {
 	a := newJournalRuntimeAgent(t, provider)
 	a.services.cfg.Providers = map[string]config.ProviderConfig{"router": {Models: []string{a.services.cfg.Model, "small"}, ContextWindows: map[string]int{a.services.cfg.Model: 200000, "small": 2048}}}
 	a.modelsState.activeBinding.model = "small"
-	a.modelsState.activeModel = "small"
 	a.conversation.durable.History = []messages.Message{{Role: messages.RoleUser, Content: strings.Repeat("old long context ", 10000)}, {Role: messages.RoleUser, Content: "latest input"}}
 	if !a.needsCompact() {
 		t.Fatal("fallback budget did not trigger compaction")
@@ -907,7 +903,7 @@ sup=p["model_supports_images"]
 print(json.dumps({"additionalContext":"OCR bytes=" + str(size) + " supports=" + str(sup)}))'`, capturePayload),
 		}},
 	}
-	models := plugin.NewModelRegistry()
+	models := llm.NewModelRegistry()
 	models.Register(provider)
 	models.Route("textonly/vision", provider.Name())
 	models.Route("textonly/deepseek", provider.Name())
