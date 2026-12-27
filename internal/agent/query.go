@@ -75,16 +75,8 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 		var data []byte
 		data, err = json.Marshal(buildHooksReport(snapshot.hooks))
 		text = string(data)
-	case protocol.QueryProviders:
-		text = formatQueryProviders(snapshot)
 	case protocol.QuerySkills:
 		text = formatQuerySkills(snapshot.skills)
-	case protocol.QueryGitHub:
-		text = a.GitHubStatusContext(ctx)
-	case protocol.QueryStatus:
-		var data []byte
-		data, err = json.Marshal(snapshot.view)
-		text = string(data)
 	default:
 		return protocol.QueryReport{}, fmt.Errorf("unknown query kind %q", kind)
 	}
@@ -189,7 +181,6 @@ func formatQueryConfig(s *queryRuntimeSnapshot) string {
 	fmt.Fprintf(&b, "read/write roots: %s\n", strings.Join(append([]string{cfg.Workspace}, cfg.AdditionalDirectories...), ", "))
 	fmt.Fprintf(&b, "read-only roots: %s\n", strings.Join(cfg.AdditionalReadOnlyDirectories, ", "))
 	fmt.Fprintf(&b, "denied roots: %s\n", strings.Join(cfg.DisallowedDirectories, ", "))
-	fmt.Fprintf(&b, "workspace:     %s\n", cfg.Workspace)
 	fmt.Fprintf(&b, "context_window:%d\n", s.view.Settings.ContextWindow)
 	fmt.Fprintf(&b, "compact_thr:   %.0f%%\n", cfg.CompactThreshold*100)
 	fmt.Fprintf(&b, "max_turns:     %d\n", cfg.MaxTurns)
@@ -199,7 +190,11 @@ func formatQueryConfig(s *queryRuntimeSnapshot) string {
 		b.WriteString("project memory writes: disabled (no session persistence)\n")
 	}
 	fmt.Fprintf(&b, "tools:         %d\n", len(s.view.Catalog.Tools))
-	fmt.Fprintf(&b, "providers:     %d\n", len(s.providers))
+	if len(s.providers) > 0 {
+		fmt.Fprintf(&b, "providers:     %d (%s)\n", len(s.providers), strings.Join(s.providers, ", "))
+	} else {
+		fmt.Fprintf(&b, "providers:     0\n")
+	}
 	fmt.Fprintf(&b, "mcp servers:   %d\n", len(s.mcpNames))
 	fmt.Fprintf(&b, "hooks:         %d\n", countHooks(s.hooks))
 	fmt.Fprintf(&b, "skills:        %d\n", len(s.skills))
@@ -288,16 +283,6 @@ func formatQueryPermissions(s *queryRuntimeSnapshot) string {
 		b.WriteString("  - " + rule + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func formatQueryProviders(s *queryRuntimeSnapshot) string {
-	if s == nil {
-		return ""
-	}
-	if len(s.providers) == 0 {
-		return "(none)"
-	}
-	return strings.Join(s.providers, "\n")
 }
 
 func formatQuerySkills(all []skills.Skill) string {

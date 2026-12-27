@@ -34,7 +34,7 @@ func nextUICommandID() protocol.CommandID {
 // channel or optimistically edits confirmed runtime state.
 func (m *Model) submitCommand(cmd protocol.Command, purpose string) tea.Cmd {
 	if m.watchDisconnected {
-		m.pushStatus("connection unavailable; command not submitted · /reconnect")
+		m.pushStatus("connection unavailable; command not submitted")
 		return nil
 	}
 	if cmd.ID == "" {
@@ -92,7 +92,7 @@ func (m *Model) submitPreparedCommand(cmd protocol.Command, purpose string) tea.
 
 func commandProducesReport(kind protocol.CommandType) bool {
 	switch kind {
-	case protocol.CommandExternal, protocol.CommandApply, protocol.CommandCheckpoint,
+	case protocol.CommandExternal,
 		protocol.CommandExport, protocol.CommandInit, protocol.CommandQuery,
 		protocol.CommandRunWorkflow, protocol.CommandFork:
 		return true
@@ -102,14 +102,13 @@ func commandProducesReport(kind protocol.CommandType) bool {
 }
 
 func commandNeedsRevision(kind protocol.CommandType) bool {
-	// Settings and environmental commands (workspace, reload, trust, memory, save,
+	// Settings and environmental commands (reload, trust, memory, save,
 	// workflows) are excluded: they merge against live authoritative state,
 	// so pinning them to UI snapshot's LogSeq would cause spurious stale_revision
 	// rejections during an active turn or after an asynchronous tool log increment.
 	// Only explicit history-destructive CAS commands require revision locking.
 	switch kind {
 	case protocol.CommandClearConversation,
-		protocol.CommandRemoveMessages,
 		protocol.CommandRewindConversation,
 		protocol.CommandFork:
 		return true
@@ -234,8 +233,22 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 		m.pendingApprovalKey = ""
 	}
 	if knownOperation && currentOperation {
-		m.finishActivity(receipt.CommandID, ActivityCompleted, purpose)
 		m.clearNotice(receipt.CommandID)
+		if op.Type == protocol.CommandGoal && (op.GoalAction == "set" || op.GoalAction == "resume") {
+			// Starting or resuming a goal immediately kicks off an autonomous
+			// turn on the runtime. Do not overwrite live work with a completed
+			// submission state; keep the spinner active until runtime events arrive.
+			if !m.busy && (!m.activity.Active() || m.activity.CommandID == receipt.CommandID) {
+				m.setActivity(Activity{
+					ID:        "goal:" + receipt.CommandID.String(),
+					SessionID: protocol.SessionID(m.sessionID),
+					Phase:     ActivityPreparing,
+					Label:     "准备推进目标",
+				})
+			}
+			return
+		}
+		m.finishActivity(receipt.CommandID, ActivityCompleted, purpose)
 		if purpose != "" {
 			m.addNotice(Notice{CommandID: receipt.CommandID, Severity: NoticeSuccess, Text: purpose, Sticky: false})
 		}

@@ -40,7 +40,7 @@ func TestCommandNamesParsed(t *testing.T) {
 	if len(commandNames) < 20 {
 		t.Errorf("expected a substantial command list, got %d", len(commandNames))
 	}
-	for _, want := range []string{"help", "clear", "memory", "github", "pr-comments", "commit-push-pr", "quit", "exit", "config", "permissions"} {
+	for _, want := range []string{"help", "clear", "memory", "review", "rewind", "sandbox", "quit", "exit", "config", "permissions"} {
 		found := false
 		for _, n := range commandNames {
 			if n == want {
@@ -69,67 +69,74 @@ func TestRefreshCmdSuggest(t *testing.T) {
 		t.Errorf("plain text opened suggestions: %v", m.cmdSug)
 	}
 
-	// "/" alone keeps the complete result set; rendering applies the cap.
+	// "/" alone keeps all canonical commands in curated frequency order (without duplicate aliases).
 	m.textarea.SetValue("/")
 	m.refreshCmdSuggest()
-	if len(m.cmdSug) != len(commandNames) {
-		t.Errorf("'/' should retain all %d commands, got %d", len(commandNames), len(m.cmdSug))
+	if want := len(commandCatalog.OrderedEntries()); len(m.cmdSug) != want {
+		t.Errorf("'/' should retain all %d canonical commands, got %d", want, len(m.cmdSug))
 	}
-	if m.cmdSugIdx != 0 {
-		t.Errorf("selection should start at 0, got %d", m.cmdSugIdx)
+	if m.cmdSugIdx != 0 || m.cmdSug[0].Name != "model" {
+		t.Errorf("selection should start at 0 (/model), got idx=%d first=%+v", m.cmdSugIdx, m.cmdSug[0])
 	}
 
-	// "/mem" filters to the memory command (plus none other).
+	// "/mem" filters to the memory command first.
 	m.textarea.SetValue("/mem")
 	m.refreshCmdSuggest()
-	if len(m.cmdSug) != 1 || m.cmdSug[0] != "memory" {
-		t.Errorf("'/mem' should suggest [memory], got %v", m.cmdSug)
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "memory" {
+		t.Errorf("'/mem' should suggest memory first, got %+v", m.cmdSug)
 	}
 
-	// Exact full command: popup closes.
-	m.textarea.SetValue("/memory")
+	// Exact full command keeps the palette open with description and live state.
+	m.textarea.SetValue("/model")
 	m.refreshCmdSuggest()
-	if len(m.cmdSug) != 0 {
-		t.Errorf("exact command should close the popup: %v", m.cmdSug)
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "model" {
+		t.Errorf("exact '/model' should keep palette open with model first, got %+v", m.cmdSug)
+	}
+	if out := m.renderCmdSuggest(); !strings.Contains(out, "/model") || !strings.Contains(out, "当前:") {
+		t.Errorf("exact '/model' palette should display command and current value: %q", out)
 	}
 
-	// Arguments after a space: popup closed.
-	m.textarea.SetValue("/git status --short")
+	// Space after a command with subcommands opens level-2 subcommands.
+	m.textarea.SetValue("/sandbox ")
 	m.refreshCmdSuggest()
-	if len(m.cmdSug) != 0 {
-		t.Errorf("args after space should close the popup: %v", m.cmdSug)
+	if len(m.cmdSug) < 3 || m.cmdSug[0].Name != "add" {
+		t.Errorf("'/sandbox ' should open sandbox subcommands, got %+v", m.cmdSug)
+	}
+
+	// Space after a free-form command shows an argument hint instead of a command list.
+	m.textarea.SetValue("/diff main.go")
+	m.refreshCmdSuggest()
+	if len(m.cmdSug) != 0 || m.cmdArgHint == "" {
+		t.Errorf("'/diff main.go' should show arg hint without command list: sug=%+v hint=%q", m.cmdSug, m.cmdArgHint)
 	}
 
 	// Unknown prefix: closed.
 	m.textarea.SetValue("/zzz")
 	m.refreshCmdSuggest()
-	if len(m.cmdSug) != 0 {
-		t.Errorf("unknown prefix should close the popup: %v", m.cmdSug)
+	if len(m.cmdSug) != 0 || m.cmdArgHint != "" {
+		t.Errorf("unknown prefix should close the popup: sug=%+v hint=%q", m.cmdSug, m.cmdArgHint)
 	}
 }
 
 func TestCmdSuggestKeys(t *testing.T) {
 	m := sugModel()
 
-	// Open suggestions with "/gi" → git, github.
-	typeKey(m, "/gi")
-	if len(m.cmdSug) != 2 || m.cmdSug[0] != "git" || m.cmdSug[1] != "github" {
-		t.Fatalf("'/gi' should suggest [git github], got %v", m.cmdSug)
+	// Open suggestions with "/pe" → pending, permissions first.
+	typeKey(m, "/pe")
+	if len(m.cmdSug) < 2 || m.cmdSug[0].Name != "pending" || m.cmdSug[1].Name != "permissions" {
+		t.Fatalf("'/pe' should suggest pending then permissions, got %+v", m.cmdSug)
 	}
 
-	// Down moves selection, wraps.
+	// Down moves selection, wraps across all matches.
 	m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
 	if m.cmdSugIdx != 1 {
 		t.Errorf("down should select index 1, got %d", m.cmdSugIdx)
 	}
-	m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
-	if m.cmdSugIdx != 0 {
-		t.Errorf("down should wrap to index 0, got %d", m.cmdSugIdx)
-	}
 	m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
-	if m.cmdSugIdx != 1 {
-		t.Errorf("up should wrap to last index, got %d", m.cmdSugIdx)
+	if m.cmdSugIdx != 0 {
+		t.Errorf("up should return to index 0, got %d", m.cmdSugIdx)
 	}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
 
 	// Completion takes priority over queueing while a turn is running.
 	m.busy = true
@@ -137,31 +144,49 @@ func TestCmdSuggestKeys(t *testing.T) {
 		t.Fatal("Tab must complete the command without submitting it")
 	}
 	m.busy = false
-	if got := m.textarea.Value(); got != "/github" {
-		t.Errorf("tab should fill '/github', got %q", got)
+	if got := m.textarea.Value(); got != "/permissions" {
+		t.Errorf("tab should fill '/permissions', got %q", got)
 	}
-	if len(m.cmdSug) != 0 {
-		t.Errorf("popup should close after accept, got %v", m.cmdSug)
+	// Exact match stays open; a second Tab expands into subcommands.
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "permissions" {
+		t.Errorf("popup should stay open on exact match, got %+v", m.cmdSug)
+	}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.textarea.Value(); got != "/permissions " {
+		t.Errorf("second tab on command with subcommands should append space, got %q", got)
+	}
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "allow" {
+		t.Errorf("subcommands should open after second tab, got %+v", m.cmdSug)
+	}
+	// Pressing Enter on a subcommand that needs args fills the prefix + space instead of erroring.
+	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Fatal("enter on subcommand needing args should not submit immediately")
+	}
+	if got := m.textarea.Value(); got != "/permissions allow " {
+		t.Errorf("enter on 'allow' should prepare argument input, got %q", got)
+	}
+	if m.cmdArgHint == "" {
+		t.Error("expected argument hint after selecting '/permissions allow '")
 	}
 
-	// Enter executes a highlighted partial in one step.
+	// Enter executes a highlighted partial in one step when no args are required.
 	m.textarea.SetValue("")
 	m.refreshCmdSuggest()
-	m.workspace = "/tmp/project"
-	typeKey(m, "/pw")
+	m.tasksVisible = false
+	typeKey(m, "/ta")
 	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if got := m.textarea.Value(); got != "" {
 		t.Errorf("enter on a highlighted command should submit and clear input, got %q", got)
 	}
-	if noticeText(m) != "workspace: /tmp/project" {
-		t.Errorf("enter on /pw should execute /pwd, status=%q", noticeText(m))
+	if !m.tasksVisible {
+		t.Errorf("enter on /ta should execute /tasks and toggle tasksVisible")
 	}
 
 	// Escape dismisses suggestions without destroying the draft.
 	typeKey(m, "/g")
 	m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
 	if got := m.textarea.Value(); got != "/g" || len(m.cmdSug) != 0 {
-		t.Errorf("escape should preserve the draft and close suggestions: value=%q suggestions=%v", got, m.cmdSug)
+		t.Errorf("escape should preserve the draft and close suggestions: value=%q suggestions=%+v", got, m.cmdSug)
 	}
 }
 
@@ -353,7 +378,7 @@ func TestModelPermissionAndSandboxCommands(t *testing.T) {
 	if m.picker == nil || !m.picker.inline || len(m.picker.Options) < 2 {
 		t.Fatalf("/model should open an inline model picker: %#v", m.picker)
 	}
-	if out := m.renderInlineSurface(); !strings.Contains(out, "Select model") || !strings.Contains(out, m.modelName) {
+	if out := m.renderInlineSurface(); !strings.Contains(out, "选择模型") || !strings.Contains(out, m.modelName) {
 		t.Fatalf("model picker did not render above the composer: %q", out)
 	}
 	m.handlePickerKey(tea.KeyMsg{Type: tea.KeyDown})
@@ -441,7 +466,6 @@ func TestSlashCommandOutputLifetime(t *testing.T) {
 		{"/mode manual", false},
 		{"/sandbox", true},
 		{"/config", true},
-		{"/config set model test", false},
 		{"/permissions", true},
 		{"/permissions allow Bash:git status", false},
 		{"/memory", true},
@@ -464,8 +488,13 @@ func TestSandboxCatalogIsPersistentDiagnosticWithRevokeUsage(t *testing.T) {
 	if entry.Feedback != commands.FeedbackReport || !entry.Transcript || !entry.Mutation {
 		t.Fatalf("sandbox should report persistent diagnostics and support a mutating revoke action, got %#v", entry)
 	}
-	if !strings.Contains(entry.Help, "[revoke all]") || !strings.Contains(entry.Help, "revoke all session access") {
-		t.Fatalf("sandbox help should document /sandbox [revoke all], got %q", entry.Help)
+	var names []string
+	for _, sub := range entry.Subcommands {
+		names = append(names, sub.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "add") || !strings.Contains(joined, "deny") || !strings.Contains(joined, "revoke all") {
+		t.Fatalf("sandbox subcommands should include add/deny/revoke all, got %v", names)
 	}
 	if !commandCatalog.ShouldTranscript("sandbox", nil) || !slashCommandHasTranscriptOutput("/sandbox") {
 		t.Fatal("sandbox diagnostic should keep its output in the transcript")
@@ -587,7 +616,7 @@ func TestCmdSuggestScrollsThroughAllMatches(t *testing.T) {
 		t.Fatalf("selection should move beyond the first window, got %d", m.cmdSugIdx)
 	}
 	out := m.renderCmdSuggest()
-	if !strings.Contains(out, "/"+m.cmdSug[m.cmdSugIdx]) || !strings.Contains(out, "of ") {
+	if !strings.Contains(out, m.cmdSug[m.cmdSugIdx].Label) || !strings.Contains(out, "/ ") {
 		t.Errorf("scrolled popup should show the selected command and position: %q", out)
 	}
 
@@ -595,7 +624,7 @@ func TestCmdSuggestScrollsThroughAllMatches(t *testing.T) {
 	if m.cmdSugIdx != len(m.cmdSug)-1 {
 		t.Errorf("end should select the final command, got %d", m.cmdSugIdx)
 	}
-	want := "/" + m.cmdSug[m.cmdSugIdx]
+	want := m.cmdSug[m.cmdSugIdx].InsertText
 	m.handleKey(tea.KeyMsg{Type: tea.KeyTab})
 	if got := m.textarea.Value(); got != want {
 		t.Errorf("tab should accept a command outside the first window: got %q, want %q", got, want)
@@ -751,12 +780,6 @@ func TestWorkspaceCommandsUseSessionProtocol(t *testing.T) {
 		t.Errorf("runDiff cmd should yield commandReceiptMsg, got %T", msg)
 	}
 
-	if cmd := m.runGit([]string{"status", "--short"}); cmd == nil {
-		t.Error("runGit should return a tea.Cmd")
-	} else if msg, ok := cmd().(commandReceiptMsg); !ok {
-		t.Errorf("runGit cmd should yield commandReceiptMsg, got %T", msg)
-	}
-
 	if _, cmd := m.runCommand("/diff"); cmd == nil {
 		t.Error("/diff discarded its asynchronous command")
 	}
@@ -795,7 +818,7 @@ func TestPopupReservesViewportSpace(t *testing.T) {
 		t.Fatal("popup should open for '/'")
 	}
 	visible := min(len(m.cmdSug), maxCmdSuggestions)
-	want := 20 - visible - 3
+	want := 20 - visible - 2
 	if len(m.cmdSug) > visible {
 		want-- // position hint line
 	}
@@ -849,5 +872,88 @@ func TestInlineArrowsStillRecallHistory(t *testing.T) {
 	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
 	if m.textarea.Value() != "" || !m.followOutput {
 		t.Fatalf("down did not return to empty prompt: %q", m.textarea.Value())
+	}
+}
+
+func TestCommandPaletteExactMatchLiveMetaSubcommandsAndFlushLayout(t *testing.T) {
+	m := astraModel(t, 100, 30)
+	m.hasSnapshot = true
+	m.snapshot.Settings.Model.Model = "gpt-5"
+	m.snapshot.Settings.Permission.Mode = "auto"
+
+	// 1. Exact match stays open and shows live state ("当前: gpt-5").
+	m.textarea.SetValue("/model")
+	m.refreshCmdSuggest()
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "model" {
+		t.Fatalf("exact /model should stay open with /model first, got %#v", m.cmdSug)
+	}
+	if !strings.Contains(m.cmdSug[0].Meta, "gpt-5") {
+		t.Fatalf("expected live model meta in /model suggestion, got %q", m.cmdSug[0].Meta)
+	}
+	rendered := sanitizeANSI(m.renderCmdSuggest())
+	if !strings.Contains(rendered, "当前: gpt-5") {
+		t.Fatalf("expected rendered palette to show live model state, got:\n%s", rendered)
+	}
+
+	// 2. Palette sits flush above the composer row with no blank separator row.
+	viewRows := strings.Split(sanitizeANSI(m.View()), "\n")
+	composerRow := -1
+	for i, row := range viewRows {
+		if strings.Contains(row, "› /model") || strings.Contains(row, "> /model") {
+			composerRow = i
+			break
+		}
+	}
+	if composerRow <= 0 {
+		t.Fatalf("could not locate composer row in view:\n%s", strings.Join(viewRows, "\n"))
+	}
+	if !strings.Contains(viewRows[composerRow-1], "/model") {
+		t.Fatalf("expected command palette row directly above composer (row %d), got %q", composerRow-1, viewRows[composerRow-1])
+	}
+
+	// 3. Second Tab on a command with subcommands expands level-2 subcommands,
+	//    and Enter on a NeedsArgs subcommand inserts prefix + space + arg hint.
+	m.textarea.SetValue("/sand")
+	m.refreshCmdSuggest()
+	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	if m.textarea.Value() != "/sandbox" {
+		t.Fatalf("first Tab should complete /sandbox, got %q", m.textarea.Value())
+	}
+	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	if m.textarea.Value() != "/sandbox " {
+		t.Fatalf("second Tab should expand /sandbox subcommands, got %q", m.textarea.Value())
+	}
+	if len(m.cmdSug) == 0 || m.cmdSug[0].Name != "add" || m.cmdSug[0].Label != "add <dir>" || !m.cmdSug[0].NeedsArgs {
+		t.Fatalf("expected level-2 /sandbox subcommands starting with add (NeedsArgs), got %#v", m.cmdSug)
+	}
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Fatal("Enter on NeedsArgs subcommand should insert prefix instead of executing")
+	}
+	if m.textarea.Value() != "/sandbox add " {
+		t.Fatalf("expected '/sandbox add ', got %q", m.textarea.Value())
+	}
+	if m.cmdArgHint == "" || m.activePanel() != panelCommands {
+		t.Fatalf("expected active argument hint after selecting NeedsArgs subcommand, hint=%q panel=%v", m.cmdArgHint, m.activePanel())
+	}
+
+	// 4. Dynamic /agent subcommands include active child sessions.
+	m.routing = &sessionRouting{
+		rootID: "root",
+		rows: []protocol.ChildSession{
+			{SessionID: "child-alpha", Title: "Audit parser", Run: protocol.RunView{Status: "running"}},
+		},
+	}
+	m.textarea.SetValue("/agent ")
+	m.refreshCmdSuggest()
+	foundChild := false
+	for _, s := range m.cmdSug {
+		if s.Name == "child-alpha" && strings.Contains(s.Label, "Audit parser") {
+			foundChild = true
+			break
+		}
+	}
+	if !foundChild {
+		t.Fatalf("expected dynamic child session in /agent suggestions, got %#v", m.cmdSug)
 	}
 }

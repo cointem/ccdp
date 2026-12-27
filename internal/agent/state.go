@@ -202,11 +202,14 @@ type conversationState struct {
 	recoveryHistory []messages.Message // synthetic recovery view, discarded at the next history commit
 	goalOwner       goalAccountTarget
 	goalOwnerID     string
-	turnGoalID      string
-	stepGoalID      string
-	goalTurnCalls   int
-	goalEmptyTurns  int
-	sessionID       string
+	turnGoalID            string
+	stepGoalID            string
+	goalTurnCalls         int
+	goalEmptyTurns        int
+	goalTurnSucceededTool bool
+	goalTurnFailedExec    bool
+	goalExecFailureTurns  int
+	sessionID             string
 	createdAt       time.Time
 	// Session lineage is set by Fork and recorded in the session log.
 	parentID      string

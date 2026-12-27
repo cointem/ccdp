@@ -387,7 +387,7 @@ func TestRequestOwnerUsageCallbackCanSubmit(t *testing.T) {
 	var callbacks int
 	dispose := a.services.evbus.Subscribe(events.TopicUsageUpdated, func(events.Topic, events.Payload) {
 		callbacks++
-		receipt, err := a.Submit(ctx, protocol.Command{ID: "usage-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryStatus}})
+		receipt, err := a.Submit(ctx, protocol.Command{ID: "usage-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}})
 		callbackErr = err
 		if err == nil && receipt.Rejected() {
 			callbackErr = fmt.Errorf("query rejected: %+v", receipt.Error)

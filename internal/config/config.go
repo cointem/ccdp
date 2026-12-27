@@ -119,7 +119,6 @@ attached automatically; reason from the visible content.`
 type Config struct {
 	LanguageServers      map[string]workspace.LanguageServer `json:"language_servers,omitempty"`
 	Review               ReviewConfig                        `json:"review,omitempty"`
-	Delivery             DeliveryConfig                      `json:"delivery,omitempty"`
 	AutomaticCheckpoints *bool                               `json:"automatic_checkpoints,omitempty"`
 	ReasoningEffort      string                              `json:"reasoning_effort,omitempty"`
 	Verbosity            string                              `json:"verbosity,omitempty"`
@@ -601,9 +600,6 @@ func (c *Config) Validate() error {
 	if err := c.Review.Validate(); err != nil {
 		return err
 	}
-	if err := c.Delivery.Validate(); err != nil {
-		return err
-	}
 	if err := c.validateModelConfigs(); err != nil {
 		return err
 	}
@@ -970,10 +966,6 @@ func applyProjectSettings(dst, src *Config) {
 		if src.IsExplicit("language_servers") && projectOverrideAllowed(dst, "language_servers") {
 			dst.LanguageServers = cloneLanguageServers(src.LanguageServers)
 			dst.markSource("language_servers", src.SourceOf("language_servers"), srcReport.Fields["language_servers"].Path, true)
-		}
-		if src.IsExplicit("delivery") && projectOverrideAllowed(dst, "delivery") {
-			dst.Delivery = src.Delivery.Clone()
-			dst.markSource("delivery", src.SourceOf("delivery"), srcReport.Fields["delivery"].Path, true)
 		}
 		if src.IsExplicit("always_allow") && projectOverrideAllowed(dst, "always_allow") {
 			dst.AlwaysAllow = appendUniqueStrings(dst.AlwaysAllow, src.AlwaysAllow...)

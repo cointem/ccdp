@@ -25,34 +25,19 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("init command = %#v", command)
 			}
 		}},
-		{line: "/checkpoint create before release", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandCheckpoint || command.Checkpoint == nil || command.Checkpoint.Action != protocol.CheckpointCreate || command.Checkpoint.Summary != "before release" {
-				t.Fatalf("checkpoint command = %#v", command)
+		{line: "/rewind create before release", check: func(t *testing.T, command protocol.Command) {
+			if command.Type != protocol.CommandRunWorkflow || command.Workflow == nil || command.Workflow.Kind != protocol.WorkflowRestore || command.Workflow.Action != "create" || command.Workflow.Message != "before release" {
+				t.Fatalf("rewind create command = %#v", command)
 			}
 		}},
-		{line: "/checkpoint restore ck-1", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandCheckpoint || command.Checkpoint == nil || command.Checkpoint.Action != protocol.CheckpointRestore || command.Checkpoint.ID != "ck-1" {
-				t.Fatalf("checkpoint command = %#v", command)
+		{line: "/rewind prepare ck-1 --mode code --scope snapshot", check: func(t *testing.T, command protocol.Command) {
+			if command.Type != protocol.CommandRunWorkflow || command.Workflow == nil || command.Workflow.Kind != protocol.WorkflowRestore || command.Workflow.Action != "prepare" || command.Workflow.ID != "ck-1" || command.Workflow.Scope != "snapshot" {
+				t.Fatalf("rewind prepare command = %#v", command)
 			}
 		}},
 		{line: "/export report.md", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandExport || command.Export == nil || command.Export.Path != "report.md" {
 				t.Fatalf("export command = %#v", command)
-			}
-		}},
-		{line: `/apply "plan file.md"`, check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandApply || command.Apply == nil || command.Apply.Path != "plan file.md" {
-				t.Fatalf("apply command = %#v", command)
-			}
-		}},
-		{line: "/git status --short", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandExternal || command.External == nil || command.External.Program != "git" || len(command.External.Args) != 2 || command.External.Args[0] != "status" || command.External.Args[1] != "--short" {
-				t.Fatalf("git command = %#v", command)
-			}
-		}},
-		{line: "/pr-comments", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandExternal || command.External == nil || command.External.Program != "gh" {
-				t.Fatalf("pr-comments command = %#v", command)
 			}
 		}},
 		{line: "/mcp", check: func(t *testing.T, command protocol.Command) {
@@ -80,17 +65,17 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("sandbox diagnostic command = %#v", command)
 			}
 		}},
-		{line: "/add-dir /tmp/shared", check: func(t *testing.T, command protocol.Command) {
+		{line: "/sandbox add /tmp/shared", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandSetSandboxPolicy || command.SandboxPolicy == nil || len(command.SandboxPolicy.Policy.AdditionalDirectories) != 1 || command.SandboxPolicy.Policy.AdditionalDirectories[0] != "/tmp/shared" {
 				t.Fatalf("writable root command = %#v", command)
 			}
 		}},
-		{line: "/add-dir --read-only /tmp/reference", check: func(t *testing.T, command protocol.Command) {
+		{line: "/sandbox add --read-only /tmp/reference", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandSetSandboxPolicy || command.SandboxPolicy == nil || len(command.SandboxPolicy.Policy.AdditionalReadOnlyDirectories) != 1 || command.SandboxPolicy.Policy.AdditionalReadOnlyDirectories[0] != "/tmp/reference" {
 				t.Fatalf("read-only root command = %#v", command)
 			}
 		}},
-		{line: "/disallowed-dir /tmp/private", check: func(t *testing.T, command protocol.Command) {
+		{line: "/sandbox deny /tmp/private", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandSetSandboxPolicy || command.SandboxPolicy == nil || len(command.SandboxPolicy.Policy.DisallowedDirectories) != 1 || command.SandboxPolicy.Policy.DisallowedDirectories[0] != "/tmp/private" {
 				t.Fatalf("denied root command = %#v", command)
 			}
@@ -148,11 +133,6 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("extract: %#v", p)
 			}
 		}},
-		{line: "/cd /tmp", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandSetWorkspace || command.Workspace == nil || command.Workspace.Path != "/tmp" {
-				t.Fatalf("cd command = %#v", command)
-			}
-		}},
 		{line: "/reload", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandReloadSettings || command.Reload == nil {
 				t.Fatalf("reload command = %#v", command)
@@ -168,11 +148,6 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("trust revoke command = %#v", command)
 			}
 		}},
-		{line: "/github", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandQuery || command.Query == nil || command.Query.Kind != protocol.QueryGitHub {
-				t.Fatalf("github command = %#v", command)
-			}
-		}},
 		{line: "/diff", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandExternal || command.External == nil || command.External.Program != "git" || len(command.External.Args) != 1 || command.External.Args[0] != "diff" {
 				t.Fatalf("diff command = %#v", command)
@@ -181,11 +156,6 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 		{line: "/review", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandRunWorkflow || command.Workflow == nil || command.Workflow.Kind != protocol.WorkflowReview || command.Workflow.Message != "" {
 				t.Fatalf("review command = %#v", command)
-			}
-		}},
-		{line: "/commit-push-pr fix bug", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandRunWorkflow || command.Workflow == nil || command.Workflow.Kind != protocol.WorkflowCommitPushPR || command.Workflow.Message != "fix bug" {
-				t.Fatalf("commit/push/pr command = %#v", command)
 			}
 		}},
 	}
@@ -267,9 +237,9 @@ func TestScheduledOperationRecoveredAfterNavigation(t *testing.T) {
 	}})
 	m.width, m.height = 100, 30
 	m.layout()
-	_, submit := m.runCommand("/cd " + t.TempDir())
+	_, submit := m.runCommand("/reload")
 	if submit == nil {
-		t.Fatal("workspace command unavailable")
+		t.Fatal("reload command unavailable")
 	}
 	msg := submit().(commandReceiptMsg)
 	if msg.receipt.Status != protocol.ReceiptScheduled {
@@ -405,7 +375,7 @@ func TestOperationRecoverySurvivesWorkspaceState(t *testing.T) {
 		t.Fatal("completion recovery unavailable")
 	}
 	recovered := recovery()
-	// A queued /cd publishes its authoritative State while the reconnect
+	// A settings State update arrives while the reconnect
 	// query result is waiting to return to the UI.
 	m = applyTestWorkspaceState(t, m)
 	next, _ := m.Update(recovered)

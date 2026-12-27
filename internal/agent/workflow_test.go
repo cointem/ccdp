@@ -53,40 +53,6 @@ func TestRegressionSelectedOpaqueRewind(t *testing.T) {
 	}
 }
 
-func TestRegressionGitNonExecutablePermissions(t *testing.T) {
-	a, root := codingFixture(t)
-	if err := os.Chmod(filepath.Join(root, "chosen.txt"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(git(t, root, "status", "--porcelain")); got != "" {
-		t.Fatalf("git is not clean: %s", got)
-	}
-	out, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Mode: "commit", Scope: "all", Message: "no changes"})
-	if err == nil {
-		t.Fatalf("clean Git tree incorrectly produced plan: %s", out)
-	}
-	if !strings.Contains(err.Error(), "nothing selected") {
-		t.Fatal(err)
-	}
-}
-
-func TestRegressionDeliveryWithUnchangedSubmodule(t *testing.T) {
-	a, root := codingFixture(t)
-	head := strings.TrimSpace(git(t, root, "rev-parse", "HEAD"))
-	git(t, root, "update-index", "--add", "--cacheinfo", "160000,"+head+",vendor")
-	git(t, root, "commit", "-qm", "gitlink")
-	if err := os.Mkdir(filepath.Join(root, "vendor"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("changed\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Mode: "commit", Paths: []string{"chosen.txt"}, Message: "chosen only"})
-	if err != nil {
-		t.Fatalf("unchanged gitlink blocked unrelated delivery: %v", err)
-	}
-}
-
 func TestRegressionCodeRestoreRetryPreservesNewConversation(t *testing.T) {
 	a, root := codingFixture(t)
 	ctx := context.Background()
@@ -379,98 +345,29 @@ func TestCommandRunWorkflowDeniedDoesNotMutate(t *testing.T) {
 		setup := newWorkflowTestSetup(t, permissions.ModeAuto, []string{"Bash"},
 			`printf 'git %s\n' "$*" >> "$CCDP_WORKFLOW_LOG"`,
 			`printf 'gh %s\n' "$*" >> "$CCDP_WORKFLOW_LOG"`)
-		cmd := workflowCommand(setup.ag, "workflow-denied", protocol.WorkflowCommitPushPR, "must not run")
+		cmd := workflowCommand(setup.ag, "workflow-denied", protocol.WorkflowReview, "must not run")
 		submitWorkflow(t, setup.ag, cmd)
-		completed := waitWorkflowCompleted(t, setup.ag, cmd.ID)
-		if completed.Outcome != "error" || !strings.Contains(completed.Report, "always_deny") {
-			t.Fatalf("denied completion=%+v", completed)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			result, err := setup.ag.ReadReviewOperation(context.Background(), cmd.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Complete {
+				if result.Status != "failed" || !strings.Contains(result.Error, "always_deny") {
+					t.Fatalf("denied completion=%+v", result)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for denied review workflow: %+v", result)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if got := readWorkflowLog(t, setup.log); len(got) != 0 {
 			t.Fatalf("hard-denied workflow mutated: %q", got)
 		}
 	})
-
-}
-
-// newGithubAgent builds an agent whose workspace is the given dir.
-func newGithubAgent(t *testing.T, dir string) *Agent {
-	t.Helper()
-	cfg := config.Default()
-	cfg.Workspace = dir
-	cfg.SessionDir = dir + "/sessions"
-	ag, err := testNew(t, &cfg)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return ag
-}
-
-func TestGitHubStatusNoRepo(t *testing.T) {
-	ag := newGithubAgent(t, t.TempDir())
-	defer ag.Close()
-
-	out := ag.GitHubStatusContext(context.Background())
-	if !strings.Contains(out, "no origin remote") {
-		t.Errorf("status missing remote line: %s", out)
-	}
-	if !strings.Contains(out, "branch") {
-		t.Errorf("status missing branch line: %s", out)
-	}
-}
-
-func TestGitHubStatusHasRemote(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "remote", "add", "origin", "https://github.com/example/repo.git")
-	git(t, dir, "checkout", "-q", "-b", "feature-x")
-
-	ag := newGithubAgent(t, dir)
-	defer ag.Close()
-
-	out := ag.GitHubStatusContext(context.Background())
-	if !strings.Contains(out, "https://github.com/example/repo.git") {
-		t.Errorf("status missing remote: %s", out)
-	}
-	if !strings.Contains(out, "feature-x") {
-		t.Errorf("status missing branch: %s", out)
-	}
-}
-
-func TestGitHubStatusUsesBranchPositionArgument(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "checkout", "-q", "-b", "feature-test")
-	git(t, dir, "remote", "add", "origin", "https://github.com/example/repo.git")
-	bin := dir + "/bin"
-	if err := os.Mkdir(bin, 0755); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\ncase \"$*\" in\n\n'pr view --json url --jq .url feature-test') echo https://github.com/example/repo/pull/1;;\n'--version'|'auth status') echo ok;;\n*) echo wrong-argv >&2; exit 1;;\nesac\n"
-	if err := os.WriteFile(bin+"/gh", []byte(script), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	a := newGithubAgent(t, dir)
-	defer a.Close()
-	a.services.perms.SetMode(permissions.ModeAuto)
-	a.services.sandbox.SetAllowNetwork(true)
-	if got := a.GitHubStatusContext(context.Background()); !strings.Contains(got, "pr: https://github.com/example/repo/pull/1") {
-		t.Fatalf("status: %s", got)
-	}
-}
-
-func TestFirstLine(t *testing.T) {
-	cases := map[string]string{
-		"a\nb\nc":  "a",
-		"   \na\n": "a",
-		"single":   "single",
-		"":         "",
-	}
-	for in, want := range cases {
-		if got := firstLine(in); got != want {
-			t.Errorf("firstLine(%q) = %q, want %q", in, got, want)
-		}
-	}
 }
 
 func TestGitHubEnvironmentOptsInOnlyGitHubTokens(t *testing.T) {
@@ -492,47 +389,6 @@ func TestGitHubEnvironmentOptsInOnlyGitHubTokens(t *testing.T) {
 		if strings.Contains(joined, forbidden) {
 			t.Fatalf("GitHub environment leaked %q: %q", forbidden, joined)
 		}
-	}
-}
-
-func TestGitHubReportRedactsRemoteCredentials(t *testing.T) {
-	for _, tt := range []struct {
-		input, want string
-	}{
-		{input: "https://user:secret@example.com/org/repo.git", want: "https://example.com/org/repo.git"},
-		{input: "ssh://git:secret@example.com/org/repo.git", want: "ssh://example.com/org/repo.git"},
-		{input: "https://example.com/org/repo.git?token=secret#frag", want: "https://example.com/org/repo.git"},
-		{input: "https://example.com/path@name/repo.git", want: "https://example.com/path@name/repo.git"},
-		{input: "git@example.com:org/repo.git", want: "git@example.com:org/repo.git"},
-		{input: "https://user:secret@example.com/%zz", want: "[redacted-url]"},
-	} {
-		if got := sanitizeRemoteURL(tt.input); got != tt.want {
-			t.Errorf("sanitizeRemoteURL(%q)=%q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
-func TestGitHubStatusSurfacesGHFailure(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "checkout", "-q", "-b", "feature-x")
-	bin := t.TempDir()
-	gh := bin + "/gh"
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\necho forbidden >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	ag := newGithubAgent(t, dir)
-	defer ag.Close()
-	ag.services.perms.SetMode(permissions.ModeAuto)
-	ag.services.sandbox.SetAllowNetwork(true)
-
-	out := ag.GitHubStatusContext(context.Background())
-	if !strings.Contains(out, "gh: unavailable") || !strings.Contains(out, "forbidden") {
-		t.Fatalf("GitHub status hid gh failure: %s", out)
-	}
-	if !strings.Contains(out, "pr: unavailable") || strings.Contains(out, "pr: none yet") {
-		t.Fatalf("GitHub status misreported PR failure: %s", out)
 	}
 }
 

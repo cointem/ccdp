@@ -25,9 +25,9 @@ var effortOptions = []SelectorOption{
 
 func (m *Model) startGenerationSelector(name string) tea.Cmd {
 	options := append([]SelectorOption(nil), effortOptions...)
-	current, kind, title := m.snapshot.Settings.ReasoningEffort, selectorEffort, "Reasoning effort"
+	current, kind, title := m.snapshot.Settings.ReasoningEffort, selectorEffort, "推理强度 (Effort)"
 	if name == "verbosity" {
-		current, kind, title = m.snapshot.Settings.Verbosity, selectorVerbosity, "Response verbosity"
+		current, kind, title = m.snapshot.Settings.Verbosity, selectorVerbosity, "回答详细程度 (Verbosity)"
 		options = []SelectorOption{{ID: "default", Label: "default", Description: "使用模型默认配置"}, {ID: "low", Label: "low", Description: "简短"}, {ID: "medium", Label: "medium", Description: "适中"}, {ID: "high", Label: "high", Description: "详细"}}
 	}
 	if current == "" && kind == selectorEffort {
@@ -144,18 +144,18 @@ func (m *Model) renderEffortSelector() string {
 	if selected.ID == m.snapshot.Settings.ReasoningEffort ||
 		selected.ID == "default" && m.snapshot.Settings.Verbosity == "" ||
 		selected.ID == config.DefaultReasoningEffort && m.snapshot.Settings.ReasoningEffort == "" {
-		note += " · current"
+		note += " · 当前"
 	}
 	warning := "更高强度可能增加 token 用量和响应时间"
-	hint := "←/→ adjust · Enter confirm · Esc cancel"
+	hint := "←/→ 调整 · Enter 确认 · Esc 取消"
 	if width < 40 {
 		hint = "←/→ · Enter 确认 · Esc 取消"
 	}
-	rows := []string{styleBrand.Render(strings.Repeat("─", width)), styleBrand.Render("Effort"), "",
+	rows := []string{styleDivider.Render(strings.Repeat("─", max(1, m.width))), "  " + styleBrand.Render("推理强度 (Effort)"), "",
 		center(styleHints.Render(ends)), center(axis), center(labels.String()),
-		center(styleStatus.Render(note)), center(styleHints.Render(warning)), "", styleHints.Render(hint)}
+		center(styleStatus.Render(note)), center(styleHints.Render(warning)), "", "  " + styleHints.Render(hint)}
 	if m.height > 0 && m.height < 18 {
-		rows = []string{styleBrand.Render("Effort"), center(styleHints.Render(ends)), center(axis), center(labels.String()), styleHints.Render(hint)}
+		rows = []string{"  " + styleBrand.Render("推理强度 (Effort)"), center(styleHints.Render(ends)), center(axis), center(labels.String()), "  " + styleHints.Render(hint)}
 	}
 	return strings.Join(rows, "\n")
 }

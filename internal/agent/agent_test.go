@@ -194,14 +194,10 @@ func submitTestCommand(t *testing.T, ag *Agent, cmd protocol.Command) protocol.R
 	return receipt
 }
 
-func changeSettingsForTest(t *testing.T, a *Agent, workspace string) {
+func reloadSettingsForTest(t *testing.T, a *Agent) {
 	t.Helper()
 	cmd := protocol.Command{ID: protocol.CommandID(newSessionID()), SessionID: protocol.SessionID(a.SessionID()),
 		Type: protocol.CommandReloadSettings, Reload: &protocol.ReloadCommand{}}
-	if workspace != "" {
-		cmd.Type, cmd.Reload = protocol.CommandSetWorkspace, nil
-		cmd.Workspace = &protocol.WorkspaceCommand{Path: workspace}
-	}
 	receipt := submitTestCommand(t, a, cmd)
 	if receipt.Status == protocol.ReceiptScheduled {
 		receipt = waitFormalCommandReceipt(t, a, cmd.ID)
@@ -512,7 +508,7 @@ func TestExternalCommandReadOnlyChecksCompleteArgv(t *testing.T) {
 		{[]string{"git", "diff", "--output=/tmp/result"}, false},
 		{[]string{"git", "remote", "get-url", "origin"}, true},
 		{[]string{"gh", "pr", "view", "--web"}, false},
-		{[]string{"gh", "pr", "view", "--json", "url"}, true},
+		{[]string{"gh", "pr", "view", "--json", "url"}, false},
 		{[]string{"gh", "pr", "merge", "123"}, false},
 	}
 	for _, tc := range cases {

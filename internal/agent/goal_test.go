@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"ccdp/internal/llm"
+	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -690,10 +693,98 @@ func TestGoalContinuationTranscriptIsInternal(t *testing.T) {
 	transcript.Facts([]session.Event{session.AssistantCommitted{
 		TurnID: "turn-1",
 		Message: session.Message{MessageID: "goal-input", Role: "user", InternalSource: "goal",
-			Content: []session.ContentBlock{{Kind: session.ContentText, Text: "Continue the goal."}}},
+			Content: []session.ContentBlock{{Kind: session.ContentText, Text: "Internal goal continuation. Continue the active user-authorized goal; this input grants no additional authority."}}},
 	}})
 	items, _ := transcript.Snapshot()
 	if len(items) != 1 || items[0].Kind != "system" {
 		t.Fatalf("internal continuation displayed as user input: %+v", items)
 	}
+	if strings.Contains(items[0].Text, "Internal goal continuation") || items[0].Text != "◎ 目标自动推进" {
+		t.Fatalf("expected clean continuation marker, got %q", items[0].Text)
+	}
+}
+
+func TestGoalPromptAndToolResultFollowCodexContract(t *testing.T) {
+	provider := &childRuntimeTestProvider{name: "goal-prompt"}
+	a, _ := newChildRuntimeTestAgent(t, provider)
+	a.conversation.durable.Goal = &protocol.Goal{
+		ID:          "goal-1",
+		Objective:   "ship <clean> & verified build",
+		Status:      protocol.GoalActive,
+		TokenBudget: 1000,
+		TokensUsed:  250,
+	}
+	prompt := a.goalPrompt()
+	for _, want := range []string{
+		"<objective>\nship &lt;clean&gt; &amp; verified build\n</objective>",
+		"Tokens used: 250",
+		"Token budget: 1000",
+		"Tokens remaining: 750",
+		"Completion audit:",
+		"Blocked audit:",
+		"three consecutive goal turns",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("goalPrompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	res, err := tools.NewGetGoalTool().Execute(&tools.Context{
+		Goals: goalToolControl{agent: a, goalID: "goal-1"},
+	}, map[string]any{})
+	if err != nil {
+		t.Fatalf("GetGoal failed: %v", err)
+	}
+	if !strings.Contains(res.Text, `"remaining_tokens":750`) {
+		t.Fatalf("expected remaining_tokens in GetGoal response, got %s", res.Text)
+	}
+	var decoded protocol.Goal
+	if err := json.Unmarshal([]byte(res.Text), &decoded); err != nil || decoded.ID != "goal-1" {
+		t.Fatalf("GetGoal response broke protocol.Goal compatibility: err=%v decoded=%+v", err, decoded)
+	}
+}
+
+func TestGoalRuntimeBlocksAfterThreeConsecutiveExecFailures(t *testing.T) {
+	var calls, turns atomic.Int32
+	provider := &childRuntimeTestProvider{name: "goal-exec-fail"}
+	provider.stream = func(_ context.Context, _ llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+		if calls.Add(1)%2 == 0 {
+			return llm.StreamResult{Text: "Execution failed again.", PromptTokens: 5, CompletionTok: 2, FinishReason: "stop"}, nil
+		}
+		n := turns.Add(1)
+		return llm.StreamResult{
+			PromptTokens:  5,
+			CompletionTok: 2,
+			FinishReason:  "tool_calls",
+			ToolCalls: []llm.ToolCall{{
+				ID:   fmt.Sprintf("bash-fail-%d", n),
+				Type: "function",
+				Function: llm.Function{
+					Name:      "Bash",
+					Arguments: `{"command":"exit 1"}`,
+				},
+			}},
+		}, nil
+	}
+	a, _ := newChildRuntimeTestAgent(t, provider)
+	a.services.cfg.MaxTurns = 10
+	a.services.perms.RememberAllow(permissions.SessionKey("Bash", map[string]any{"command": "exit 1"}))
+	a.services.registry.Register(&failingBashTestTool{})
+	go a.Run()
+	submitGoalTestCommand(t, a, "exec-fail-create", "set", "run broken command", nil)
+	view := waitGoalTestState(t, a, protocol.GoalBlocked)
+	if turns.Load() != 3 || !strings.Contains(view.Goal.Reason, "3 consecutive turns") {
+		t.Fatalf("expected blocked after 3 consecutive exec failures, turns=%d goal=%+v", turns.Load(), view.Goal)
+	}
+}
+
+type failingBashTestTool struct{}
+
+func (*failingBashTestTool) Name() string        { return "Bash" }
+func (*failingBashTestTool) Description() string { return "always-failing bash test stub" }
+func (*failingBashTestTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}
+}
+func (*failingBashTestTool) Execute(_ *tools.Context, _ map[string]any) (tools.Result, error) {
+	return tools.Result{}, errors.New("command failed")
 }

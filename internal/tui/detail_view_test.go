@@ -241,7 +241,7 @@ func TestSelectorsGrowWithTerminalAndPageByVisibleRows(t *testing.T) {
 		}
 		m.layout()
 		frame := sanitizeANSI(m.View())
-		if !strings.Contains(frame, fmt.Sprintf("model-%d", visible)) || !strings.Contains(frame, "esc cancel") {
+		if !strings.Contains(frame, fmt.Sprintf("model-%d", visible)) || !strings.Contains(frame, "Esc 取消") {
 			t.Fatalf("selection or controls clipped: %s", frame)
 		}
 		if lipgloss.Height(frame) > height || lipgloss.Width(frame) > 100 {

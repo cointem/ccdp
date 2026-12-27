@@ -583,29 +583,6 @@ func TestRegressionSelectedReviewContextQuota(t *testing.T) {
 	}
 }
 
-func TestRegressionCheckCannotExpandDelivery(t *testing.T) {
-	a, root := codingFixture(t)
-	if err := os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("chosen\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	a.services.cfg.Delivery.Checks = []config.DeliveryCheck{{Name: "stage-generated", Argv: []string{"/bin/sh", "-c", "printf 'generated\\n' > generated.txt && git add generated.txt"}}}
-	head := git(t, root, "rev-parse", "HEAD")
-	out, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Message: "chosen only", Mode: "commit", Paths: []string{"chosen.txt"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := deliveryID(t, out)
-	for _, action := range []string{"apply", "resume"} {
-		_, err = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: action, ID: id})
-		if err == nil || !strings.Contains(err.Error(), "checks changed candidate index") {
-			t.Fatalf("%s should reject expanded index, got %v", action, err)
-		}
-		if got := git(t, root, "rev-parse", "HEAD"); got != head {
-			t.Fatalf("%s changed HEAD: %s", action, got)
-		}
-	}
-}
-
 func TestRegressionNoopWriteDoesNotBlockRewind(t *testing.T) {
 	a, root := codingFixture(t)
 	ctx := context.Background()

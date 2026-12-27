@@ -93,18 +93,14 @@ const (
 	CommandInterrupt           CommandType = "interrupt"
 	CommandStop                CommandType = "stop"
 	CommandClearConversation   CommandType = "clear_conversation"
-	CommandRemoveMessages      CommandType = "remove_messages"
 	CommandRewindConversation  CommandType = "rewind_conversation"
 	CommandCompact             CommandType = "compact"
 	CommandFork                CommandType = "fork"
 	CommandExternal            CommandType = "external_command"
-	CommandApply               CommandType = "apply"
-	CommandCheckpoint          CommandType = "checkpoint"
 	CommandExport              CommandType = "export"
 	CommandInit                CommandType = "init"
 	CommandRunWorkflow         CommandType = "run_workflow"
 	CommandQuery               CommandType = "query"
-	CommandSetWorkspace        CommandType = "set_workspace"
 	CommandReloadSettings      CommandType = "reload_settings"
 	CommandTrustProject        CommandType = "trust_project"
 	CommandProjectMemory       CommandType = "project_memory"
@@ -204,10 +200,6 @@ type ApproveTool struct {
 	CapabilityScope CapabilityScope `json:"capability_scope,omitempty"`
 }
 
-type RemoveMessages struct {
-	Count int `json:"count"`
-}
-
 type RewindConversation struct {
 	Count int `json:"count"`
 }
@@ -234,17 +226,13 @@ type Command struct {
 	SandboxPolicy      *SetSandboxPolicy     `json:"sandbox_policy,omitempty"`
 	RevokeCapabilities *RevokeCapabilities   `json:"revoke_capabilities,omitempty"`
 	Approval           *ApproveTool          `json:"approval,omitempty"`
-	Remove             *RemoveMessages       `json:"remove,omitempty"`
 	Rewind             *RewindConversation   `json:"rewind,omitempty"`
 	Fork               *Fork                 `json:"fork,omitempty"`
 	External           *ExternalCommand      `json:"external,omitempty"`
-	Apply              *ApplyCommand         `json:"apply,omitempty"`
-	Checkpoint         *CheckpointCommand    `json:"checkpoint,omitempty"`
 	Export             *ExportCommand        `json:"export,omitempty"`
 	Init               *InitCommand          `json:"init,omitempty"`
 	Workflow           *WorkflowCommand      `json:"workflow,omitempty"`
 	Query              *QueryCommand         `json:"query,omitempty"`
-	Workspace          *WorkspaceCommand     `json:"workspace,omitempty"`
 	Reload             *ReloadCommand        `json:"reload,omitempty"`
 	TrustProject       *TrustProjectCommand  `json:"trust_project,omitempty"`
 	ProjectMemory      *ProjectMemoryCommand `json:"project_memory,omitempty"`
@@ -289,9 +277,6 @@ func (c Command) Normalize() (Command, error) {
 	if c.Approval != nil {
 		payloads++
 	}
-	if c.Remove != nil {
-		payloads++
-	}
 	if c.Rewind != nil {
 		payloads++
 	}
@@ -299,12 +284,6 @@ func (c Command) Normalize() (Command, error) {
 		payloads++
 	}
 	if c.External != nil {
-		payloads++
-	}
-	if c.Apply != nil {
-		payloads++
-	}
-	if c.Checkpoint != nil {
 		payloads++
 	}
 	if c.Export != nil {
@@ -317,9 +296,6 @@ func (c Command) Normalize() (Command, error) {
 		payloads++
 	}
 	if c.Query != nil {
-		payloads++
-	}
-	if c.Workspace != nil {
 		payloads++
 	}
 	if c.Reload != nil {
@@ -451,12 +427,6 @@ func (c Command) Normalize() (Command, error) {
 		if c.Approval.CapabilityScope != "" && c.Approval.CapabilityScope != CapabilityScopeOnce && c.Approval.CapabilityScope != CapabilityScopeSession {
 			return Command{}, fmt.Errorf("protocol: unknown capability scope %q", c.Approval.CapabilityScope)
 		}
-	case CommandRemoveMessages:
-		if err := requirePayload(c.Remove != nil); err != nil {
-			return Command{}, err
-		}
-		remove := *c.Remove
-		c.Remove = &remove
 	case CommandRewindConversation:
 		if err := requirePayload(c.Rewind != nil); err != nil {
 			return Command{}, err
@@ -478,24 +448,6 @@ func (c Command) Normalize() (Command, error) {
 			return Command{}, err
 		}
 		c.External = &external
-	case CommandApply:
-		if err := requirePayload(c.Apply != nil); err != nil {
-			return Command{}, err
-		}
-		apply, err := c.Apply.normalize()
-		if err != nil {
-			return Command{}, err
-		}
-		c.Apply = &apply
-	case CommandCheckpoint:
-		if err := requirePayload(c.Checkpoint != nil); err != nil {
-			return Command{}, err
-		}
-		checkpoint, err := c.Checkpoint.normalize()
-		if err != nil {
-			return Command{}, err
-		}
-		c.Checkpoint = &checkpoint
 	case CommandExport:
 		if err := requirePayload(c.Export != nil); err != nil {
 			return Command{}, err
@@ -525,20 +477,10 @@ func (c Command) Normalize() (Command, error) {
 		query := *c.Query
 		c.Query = &query
 		switch query.Kind {
-		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryHooks, QueryProviders, QuerySkills, QueryStatus, QueryGitHub, QueryGoal:
+		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryHooks, QuerySkills, QueryGoal:
 		default:
 			return Command{}, fmt.Errorf("protocol: unknown query kind %q", query.Kind)
 		}
-	case CommandSetWorkspace:
-		if err := requirePayload(c.Workspace != nil); err != nil {
-			return Command{}, err
-		}
-		workspace := *c.Workspace
-		workspace.Path = strings.TrimSpace(workspace.Path)
-		if err := validateCommandText("workspace path", workspace.Path, maxCommandPathBytes, true); err != nil {
-			return Command{}, err
-		}
-		c.Workspace = &workspace
 	case CommandReloadSettings:
 		if err := requirePayload(c.Reload != nil); err != nil {
 			return Command{}, err

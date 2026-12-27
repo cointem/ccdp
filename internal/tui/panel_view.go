@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ccdp/internal/protocol"
+	"github.com/charmbracelet/lipgloss"
 )
 
 func (m *Model) renderInlineSurface() string {
@@ -24,51 +25,94 @@ func (m *Model) renderInlineSurface() string {
 	// Agent navigation uses the same inline surface as model/mode selectors;
 	// input focus is still routed by PanelManager.
 	start, end := m.pickerWindow()
-	width := max(1, m.width-2)
-	rows := make([]string, 0, end-start+2)
-	rows = append(rows, styleModalTitle.Render(truncateDisplay(sanitizeANSI(m.picker.Title), width)))
-	if m.height >= 22 {
-		rows = append([]string{styleDivider.Render(strings.Repeat("─", width)), rows[0], ""}, rows[1:]...)
-	}
+	fullWidth := max(1, m.width)
+	width := max(1, fullWidth-2)
+	rows := make([]string, 0, end-start+5)
+	rows = append(rows, styleDivider.Render(strings.Repeat("─", fullWidth)))
+	rows = append(rows, "  "+styleBrand.Render(truncateDisplay(sanitizeANSI(m.picker.Title), max(1, width-2))))
+
+	// Compute stable label column width when options carry descriptions.
+	hasDesc := false
+	maxLabel := 0
 	for i := start; i < end; i++ {
-		prefix, optionStyle := "  ", styleCmdSug
-		if i == m.picker.Index {
-			prefix, optionStyle = "❯ ", styleCmdSugSel
+		label, desc, _ := m.pickerOptionText(i)
+		if desc != "" && !strings.Contains(label, "\n") {
+			hasDesc = true
 		}
+		if !strings.Contains(label, "\n") {
+			if w := lipgloss.Width(label); w > maxLabel {
+				maxLabel = w
+			}
+		}
+	}
+	labelCol := min(maxLabel, max(10, min(28, width/2)))
+
+	for i := start; i < end; i++ {
+		selected := i == m.picker.Index
 		label, description, disabled := m.pickerOptionText(i)
-		currentMark := "  "
-		if m.pickerOptionCurrent(i) {
-			currentMark = "✓ "
+		current := m.pickerOptionCurrent(i)
+
+		prefix := "  "
+		labelStyle := styleCmdSug
+		descStyle := styleCmdDesc
+		if selected {
+			prefix = styleCmdSugSel.Render("❯") + " "
+			labelStyle = styleCmdSugSel
+			descStyle = styleCmdDescSel
 		}
+		mark := "  "
 		if disabled {
-			currentMark = "× "
-			optionStyle = styleStatus
+			mark = styleStatus.Render("× ")
+			labelStyle = styleStatus
+			descStyle = styleStatus
+		} else if current {
+			mark = styleCmdMeta.Render("✓ ")
 		}
-		line := fmt.Sprintf("%s%s%d  %s", prefix, currentMark, i+1, label)
-		if description != "" {
-			line += " — " + description
+
+		numPrefix := styleHints.Render(fmt.Sprintf("%d ", i+1))
+		lead := " " + prefix + mark + numPrefix
+		leadWidth := lipgloss.Width(lead)
+		bodyWidth := max(1, width-leadWidth)
+
+		// Multiline option labels (such as /resume and /agents entries) keep
+		// their secondary line indented cleanly underneath.
+		if strings.Contains(label, "\n") {
+			parts := strings.Split(label, "\n")
+			rows = append(rows, lead+labelStyle.Render(truncateDisplay(parts[0], bodyWidth)))
+			indent := strings.Repeat(" ", leadWidth)
+			for _, sub := range parts[1:] {
+				rows = append(rows, indent+descStyle.Render(truncateDisplay(strings.TrimSpace(sub), bodyWidth)))
+			}
+			continue
 		}
-		if i == m.picker.Index && description != "" {
-			// The focused option owns a small detail expansion. This keeps the
-			// selected description readable on a narrow terminal instead of
-			// silently replacing it with an ellipsis; other rows stay compact.
-			optionLines := wrapDisplay(sanitizeANSI(line), width)
-			for _, optionLine := range optionLines {
-				rows = append(rows, optionStyle.Width(width).Render(optionLine))
+
+		if hasDesc && description != "" {
+			lbl := truncateDisplay(label, labelCol)
+			pad := strings.Repeat(" ", max(0, labelCol-lipgloss.Width(lbl)))
+			descBudget := max(0, bodyWidth-labelCol-2)
+			if selected && descBudget > 0 && lipgloss.Width(description) > descBudget {
+				// Wrap focused long descriptions cleanly on narrow terminals.
+				wrapped := wrapDisplay(description, descBudget)
+				rows = append(rows, lead+labelStyle.Render(lbl)+pad+"  "+descStyle.Render(wrapped[0]))
+				indent := strings.Repeat(" ", leadWidth+labelCol+2)
+				for _, cont := range wrapped[1:] {
+					rows = append(rows, indent+descStyle.Render(cont))
+				}
+			} else if descBudget > 0 {
+				rows = append(rows, lead+labelStyle.Render(lbl)+pad+"  "+descStyle.Render(truncateDisplay(description, descBudget)))
+			} else {
+				rows = append(rows, lead+labelStyle.Render(truncateDisplay(label, bodyWidth)))
 			}
 		} else {
-			rows = append(rows, optionStyle.Width(width).Render(truncateDisplay(sanitizeANSI(line), width)))
+			rows = append(rows, lead+labelStyle.Render(truncateDisplay(label, bodyWidth)))
 		}
 	}
-	if m.height >= 22 {
-		rows = append(rows, "")
-	}
 	if m.modalErr != "" {
-		rows = append(rows, styleToolErr.Render(truncateDisplay(m.modalErr, width)))
+		rows = append(rows, "  "+styleToolErr.Render(truncateDisplay(m.modalErr, max(1, width-2))))
 	}
 	position := fmt.Sprintf("%d/%d", m.picker.Index+1, len(m.picker.Options))
-	for _, hint := range selectorHints(width, position) {
-		rows = append(rows, styleHints.Render(hint))
+	for _, hint := range selectorHints(max(1, width-2), position) {
+		rows = append(rows, "  "+styleHints.Render(hint))
 	}
 	return strings.Join(rows, "\n")
 }
@@ -94,9 +138,9 @@ func (m *Model) pickerOptionText(index int) (label, description string, disabled
 
 func selectorHints(width int, position string) []string {
 	if width < 34 {
-		return []string{"↑↓ move · enter select", "esc cancel · " + position}
+		return []string{"↑↓ 移动 · Enter 确认", "Esc 取消 · " + position}
 	}
-	return wrapDisplay("↑↓ move · enter select · esc cancel · "+position, width)
+	return wrapDisplay("↑/↓ 移动 · Enter 确认 · Esc 取消 · "+position, width)
 }
 
 func (m *Model) pickerOptionCurrent(index int) bool {

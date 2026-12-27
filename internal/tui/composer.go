@@ -2,12 +2,13 @@ package tui
 
 import (
 	"ccdp/internal/commands"
+	"ccdp/internal/config"
 	"ccdp/internal/protocol"
+	"fmt"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -194,8 +195,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Slash-command autocomplete popup: up/down navigate, Tab completes the
-	// highlighted command for further editing, and Enter executes it.
+	// Slash-command / subcommand palette: up/down navigate, Tab completes (and
+	// enters subcommands on a second press), Enter executes or moves into
+	// required arguments, and Esc dismisses while preserving the draft.
 	if len(m.cmdSug) > 0 {
 		switch msg.String() {
 		case "up":
@@ -226,17 +228,26 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cmdSugIdx = len(m.cmdSug) - 1
 			return m, nil
 		case "tab":
-			return m.acceptCmdSuggestion(), nil
+			return m.acceptCmdSuggestion(true), nil
 		case "enter":
-			// Enter executes the highlighted command in one step; Tab only
-			// completes it so arguments can be added.
-			m.acceptCmdSuggestion()
+			sel := m.cmdSug[min(m.cmdSugIdx, len(m.cmdSug)-1)]
+			if sel.NeedsArgs {
+				return m.acceptCmdSuggestion(false), nil
+			}
+			m.textarea.SetValue(strings.TrimRight(sel.InsertText, " "))
+			m.textarea.CursorEnd()
+			m.syncInputHeight()
+			m.closeCmdSuggest()
 			return m.submit()
 		case "esc":
 			m.quitArmed = false
 			m.closeCmdSuggest()
 			return m, nil
 		}
+	} else if m.cmdArgHint != "" && msg.String() == "esc" {
+		m.quitArmed = false
+		m.closeCmdSuggest()
+		return m, nil
 	}
 
 	// @-completion popup: up/down navigate, Tab/Enter insert the highlighted
@@ -441,46 +452,277 @@ func (m *Model) cmdSuggestionPageSize() int {
 	return min(maxCmdSuggestions, max(1, m.height-8))
 }
 
-// refreshCmdSuggest recomputes the slash-command popup from the current input:
-// it opens whenever the input is a "/"-prefixed command name (no whitespace
-// yet) that is a strict prefix of at least one command, and closes otherwise.
+// refreshCmdSuggest recomputes the two-level slash-command / subcommand
+// palette and parameter hint from the current composer value. Exact command
+// matches stay visible so the user sees confirmation, description, and current
+// state before pressing Enter.
 func (m *Model) refreshCmdSuggest() {
-	m.closeCmdSuggest()
-	val := m.textarea.Value()
-	if len(val) < 1 || val[0] != '/' || strings.HasPrefix(val, "//") || strings.IndexFunc(val, unicode.IsSpace) >= 0 {
-		return
-	}
-	prefix := strings.TrimPrefix(val, "/")
-	matches := commandCatalog.Suggestions(prefix)
-	for _, name := range m.customCommandNames() {
-		if strings.HasPrefix(name, prefix) && !containsString(matches, name) {
-			matches = append(matches, name)
-		}
-	}
-	sort.Strings(matches)
-	if len(matches) == 0 || (len(matches) == 1 && matches[0] == prefix) {
-		return
-	}
-	m.cmdSug = matches
+	m.cmdSug = nil
 	m.cmdSugIdx = 0
+	m.cmdArgHint = ""
+	m.cmdArgCmd = ""
+
+	val := m.textarea.Value()
+	if len(val) < 1 || val[0] != '/' || strings.HasPrefix(val, "//") || strings.ContainsAny(val, "\r\n") {
+		m.syncViewportHeight()
+		return
+	}
+
+	spaceIdx := strings.IndexFunc(val, unicode.IsSpace)
+	if spaceIdx < 0 {
+		// Level 1: top-level slash command completion (fuzzy/ranked, stays open on exact match).
+		query := strings.TrimPrefix(val, "/")
+		matched := commandCatalog.Match(query)
+		items := make([]cmdSuggestion, 0, len(matched)+len(m.customCmds))
+		seen := make(map[string]bool, len(matched))
+		for _, entry := range matched {
+			seen[entry.Name] = true
+			items = append(items, cmdSuggestion{
+				Name:        entry.Name,
+				Label:       "/" + entry.Name,
+				InsertText:  "/" + entry.Name,
+				Description: entry.Help,
+				Meta:        m.commandLiveMeta(entry.Name),
+				HasChildren: len(entry.Subcommands) > 0 || entry.Name == "agent",
+				NeedsArgs:   entry.NeedsArgs,
+			})
+		}
+		qLower := strings.ToLower(strings.TrimSpace(query))
+		for _, cc := range m.customCmds {
+			if seen[cc.name] {
+				continue
+			}
+			if qLower == "" || strings.HasPrefix(cc.name, qLower) || strings.Contains(cc.name, qLower) {
+				items = append(items, cmdSuggestion{
+					Name:        cc.name,
+					Label:       "/" + cc.name,
+					InsertText:  "/" + cc.name,
+					Description: "自定义命令 (" + cc.source + ")",
+				})
+			}
+		}
+		m.cmdSug = items
+		m.cmdSugIdx = 0
+		m.syncViewportHeight()
+		return
+	}
+
+	// Level 2: subcommand completion or single-line argument hint after "/cmd ".
+	cmdToken := val[1:spaceIdx]
+	rest := strings.TrimLeftFunc(val[spaceIdx+1:], unicode.IsSpace)
+	entry, ok := commandCatalog.Lookup(cmdToken)
+	if !ok {
+		m.syncViewportHeight()
+		return
+	}
+
+	// Dynamic subcommands for /agent: active child sessions + root/parent/stop-tree.
+	if entry.Name == "agent" {
+		m.refreshAgentSubcommands(entry, rest)
+		m.syncViewportHeight()
+		return
+	}
+
+	if len(entry.Subcommands) > 0 {
+		// If the user already typed a complete subcommand followed by whitespace,
+		// transition smoothly into its argument hint.
+		if matchedSub, matched := matchCompletedSubcommand(entry.Subcommands, rest); matched {
+			if matchedSub.ArgHint != "" {
+				m.cmdArgCmd = "/" + entry.Name + " " + matchedSub.Name + " " + matchedSub.ArgHint
+				m.cmdArgHint = matchedSub.Help
+			}
+			m.syncViewportHeight()
+			return
+		}
+		subs := commandCatalog.MatchSubcommands(entry.Name, rest)
+		items := make([]cmdSuggestion, 0, len(subs))
+		for _, sub := range subs {
+			label := sub.Name
+			if sub.ArgHint != "" {
+				label += " " + sub.ArgHint
+			}
+			insert := "/" + entry.Name + " " + sub.Name
+			if sub.NeedsArgs {
+				insert += " "
+			}
+			items = append(items, cmdSuggestion{
+				Name:        sub.Name,
+				Label:       label,
+				InsertText:  insert,
+				Description: sub.Help,
+				NeedsArgs:   sub.NeedsArgs,
+			})
+		}
+		m.cmdSug = items
+		m.cmdSugIdx = 0
+		m.syncViewportHeight()
+		return
+	}
+
+	if entry.ArgHint != "" {
+		m.cmdArgCmd = "/" + entry.Name + " " + entry.ArgHint
+		m.cmdArgHint = entry.Help
+	}
 	m.syncViewportHeight()
 }
 
-// acceptCmdSuggestion fills the highlighted command into the input box.
-func (m *Model) acceptCmdSuggestion() tea.Model {
+func matchCompletedSubcommand(subs []commands.Subcommand, rest string) (commands.Subcommand, bool) {
+	if rest == "" {
+		return commands.Subcommand{}, false
+	}
+	lower := strings.ToLower(rest)
+	var best commands.Subcommand
+	found := false
+	for _, sub := range subs {
+		prefix := strings.ToLower(sub.Name) + " "
+		if strings.HasPrefix(lower, prefix) && (!found || len(sub.Name) > len(best.Name)) {
+			best = sub
+			found = true
+		}
+	}
+	return best, found
+}
+
+func (m *Model) refreshAgentSubcommands(entry commands.Entry, rest string) {
+	if strings.ContainsFunc(rest, unicode.IsSpace) {
+		m.cmdArgCmd = "/agent <id> send|followup|interrupt|cancel|continue <内容>"
+		m.cmdArgHint = "向指定子 Agent 发送指令"
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(rest))
+	var items []cmdSuggestion
+	if m.routing != nil {
+		for _, row := range m.routing.rows {
+			id := string(row.SessionID)
+			short := shortID(id)
+			name := childDisplayName(row)
+			haystack := strings.ToLower(id + " " + name)
+			if q != "" && !strings.Contains(haystack, q) {
+				continue
+			}
+			label := short
+			if name != "" {
+				label = truncateDisplay(name, 14) + " (" + short + ")"
+			}
+			meta := row.Run.Status
+			if childNeedsAttention(row) {
+				meta += " · 待处理"
+			}
+			items = append(items, cmdSuggestion{
+				Name:        id,
+				Label:       label,
+				InsertText:  "/agent " + id,
+				Description: "查看子 Agent 会话",
+				Meta:        meta,
+			})
+		}
+	}
+	for _, sub := range commandCatalog.MatchSubcommands(entry.Name, q) {
+		items = append(items, cmdSuggestion{
+			Name:        sub.Name,
+			Label:       sub.Name,
+			InsertText:  "/agent " + sub.Name,
+			Description: sub.Help,
+			NeedsArgs:   sub.NeedsArgs,
+		})
+	}
+	m.cmdSug = items
+	m.cmdSugIdx = 0
+}
+
+func (m *Model) commandLiveMeta(name string) string {
+	switch name {
+	case "model":
+		model := m.modelName
+		if m.hasSnapshot && m.snapshot.Settings.Model.Model != "" {
+			model = m.snapshot.Settings.Model.Model
+		}
+		if model != "" {
+			return "当前: " + truncateDisplay(model, 28)
+		}
+	case "mode":
+		mode := string(m.mode)
+		if m.hasSnapshot && m.snapshot.Settings.Permission.Mode != "" {
+			mode = m.snapshot.Settings.Permission.Mode
+		}
+		if mode != "" {
+			return "当前: " + mode
+		}
+	case "effort":
+		effort := config.DefaultReasoningEffort
+		if m.hasSnapshot && strings.TrimSpace(m.snapshot.Settings.ReasoningEffort) != "" {
+			effort = strings.TrimSpace(m.snapshot.Settings.ReasoningEffort)
+		}
+		return "当前: " + effort
+	case "verbosity":
+		v := "default"
+		if m.hasSnapshot && strings.TrimSpace(m.snapshot.Settings.Verbosity) != "" {
+			v = strings.TrimSpace(m.snapshot.Settings.Verbosity)
+		}
+		return "当前: " + v
+	case "context":
+		if m.hasSnapshot && m.snapshot.Settings.ContextWindow > 0 {
+			used := max(0, m.snapshot.ContextUsedTokens)
+			return fmt.Sprintf("当前: %s/%s", formatContextTokens(used), formatContextTokens(m.snapshot.Settings.ContextWindow))
+		}
+	case "agents":
+		if m.routing != nil && len(m.routing.rows) > 0 {
+			return fmt.Sprintf("%d 个子任务", len(m.routing.rows))
+		}
+	case "pending":
+		n := 0
+		if m.approval != nil {
+			n++
+		}
+		if m.question != nil {
+			n++
+		}
+		if m.routing != nil {
+			for _, row := range m.routing.rows {
+				if childNeedsAttention(row) && string(row.SessionID) != m.sessionID {
+					n++
+				}
+			}
+		}
+		if n > 0 {
+			return fmt.Sprintf("%d 项待处理", n)
+		}
+	case "tasks":
+		if m.hasSnapshot && len(m.snapshot.Tasks) > 0 {
+			return fmt.Sprintf("%d 项", len(m.snapshot.Tasks))
+		}
+	case "goal":
+		if m.hasSnapshot && m.snapshot.Goal != nil && m.snapshot.Goal.Status == protocol.GoalActive {
+			return "进行中"
+		}
+	}
+	return ""
+}
+
+// acceptCmdSuggestion fills the highlighted command or subcommand into the
+// composer. Pressing Tab on an already-completed parent command that owns
+// subcommands appends a space and immediately expands level-2 subcommands.
+func (m *Model) acceptCmdSuggestion(allowExpandChildren bool) tea.Model {
 	if len(m.cmdSug) == 0 {
 		return m
 	}
-	m.textarea.SetValue("/" + m.cmdSug[m.cmdSugIdx])
+	sel := m.cmdSug[min(m.cmdSugIdx, len(m.cmdSug)-1)]
+	next := sel.InsertText
+	if allowExpandChildren && sel.HasChildren && strings.EqualFold(strings.TrimSpace(m.textarea.Value()), sel.InsertText) {
+		next = sel.InsertText + " "
+	}
+	m.textarea.SetValue(next)
 	m.textarea.CursorEnd()
 	m.syncInputHeight()
-	m.closeCmdSuggest()
+	m.refreshCmdSuggest()
 	return m
 }
 
 func (m *Model) closeCmdSuggest() {
 	m.cmdSug = nil
 	m.cmdSugIdx = 0
+	m.cmdArgHint = ""
+	m.cmdArgCmd = ""
 	m.syncViewportHeight()
 }
 
@@ -493,7 +735,7 @@ func (m *Model) submitInput(strategy protocol.InputStrategy) (tea.Model, tea.Cmd
 	raw := m.textarea.Value()
 	isCommand := m.isSlashCommand(raw)
 	if m.watchDisconnected && !isCommand {
-		m.pushStatus("connection unavailable; draft preserved · /reconnect")
+		m.pushStatus("connection unavailable; draft preserved")
 		return m, nil
 	}
 	if m.missingHistoryImages && !isCommand {

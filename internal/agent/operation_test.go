@@ -148,9 +148,7 @@ var _ protocol.OperationReader = (*managedClient)(nil)
 func historyCommandCases() []protocol.Command {
 	return []protocol.Command{
 		{ID: "clear", Type: protocol.CommandClearConversation},
-		{ID: "remove", Type: protocol.CommandRemoveMessages, Remove: &protocol.RemoveMessages{Count: 1}},
 		{ID: "rewind", Type: protocol.CommandRewindConversation, Rewind: &protocol.RewindConversation{Count: 1}},
-		{ID: "remove-zero", Type: protocol.CommandRemoveMessages, Remove: &protocol.RemoveMessages{}},
 		{ID: "rewind-unchanged", Type: protocol.CommandRewindConversation, Rewind: &protocol.RewindConversation{Count: 3}},
 	}
 }
@@ -216,8 +214,6 @@ func TestHistoryCommandLostReceiptDoesNotRepeatAfterResume(t *testing.T) {
 			switch cmd.Type {
 			case protocol.CommandClearConversation:
 				err = a.clearHistoryCommand(cmd)
-			case protocol.CommandRemoveMessages:
-				err = a.removeMessagesCommand(cmd)
 			case protocol.CommandRewindConversation:
 				err = a.rewindMessagesCommand(cmd)
 			}
@@ -276,7 +272,7 @@ func TestHistoryCommandLostReceiptDoesNotRepeatAfterResume(t *testing.T) {
 			if err != nil || receipt.Error == nil || receipt.Error.Code != protocol.ErrorStaleRevision {
 				t.Fatalf("new command bypassed revision guard: %+v %v", receipt, err)
 			}
-			conflict := protocol.Command{ID: cmd.ID, SessionID: cmd.SessionID, Type: protocol.CommandRemoveMessages, Remove: &protocol.RemoveMessages{Count: 999}}
+			conflict := protocol.Command{ID: cmd.ID, SessionID: cmd.SessionID, Type: protocol.CommandRewindConversation, Rewind: &protocol.RewindConversation{Count: 999}}
 			receipt, err = reopened.Submit(context.Background(), conflict)
 			if err != nil || receipt.Error == nil || receipt.Error.Code != protocol.ErrorInvalidCommand {
 				t.Fatalf("changed command was not rejected: %+v %v", receipt, err)

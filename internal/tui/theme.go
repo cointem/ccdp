@@ -38,7 +38,6 @@ var (
 	colorInputBackground = theme.Input
 
 	styleBrand       = lipgloss.NewStyle().Foreground(colorGo).Bold(true)
-	styleHeader      = lipgloss.NewStyle().Foreground(colorMuted).Padding(0, 1)
 	styleUser        = lipgloss.NewStyle().Foreground(colorText)
 	styleAssistant   = lipgloss.NewStyle().Foreground(colorText)
 	styleSystem      = lipgloss.NewStyle().Foreground(colorText)
@@ -54,7 +53,10 @@ var (
 	styleModalTitle  = lipgloss.NewStyle().Bold(true).Foreground(colorAmber)
 	styleRunning     = lipgloss.NewStyle().Foreground(colorAmber).Bold(true)
 	styleCmdSug      = lipgloss.NewStyle().Foreground(colorText)
-	styleCmdSugSel   = lipgloss.NewStyle().Bold(true).Foreground(colorText).Background(theme.Selection)
+	styleCmdSugSel   = lipgloss.NewStyle().Bold(true).Foreground(colorGo)
+	styleCmdDesc     = lipgloss.NewStyle().Foreground(colorMuted)
+	styleCmdDescSel  = lipgloss.NewStyle().Foreground(colorText)
+	styleCmdMeta     = lipgloss.NewStyle().Foreground(colorGo)
 	styleContextOK   = styleStatus
 	styleContextWarn = styleRunning
 	// Markdown uses the same semantic palette as the rest of the transcript;

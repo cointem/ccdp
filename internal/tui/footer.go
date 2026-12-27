@@ -7,94 +7,10 @@ import (
 	"time"
 	"unicode"
 
-	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/rivo/uniseg"
 )
-
-func (m *Model) renderHeader() string {
-	modelName := m.modelName
-	mode := m.mode
-	sessionID := m.sessionID
-	usage := m.usage
-	contextWindow := 0
-	contextUsed := usage.InputTokens + usage.OutputTokens
-	if m.hasSnapshot {
-		modelName = m.snapshot.Settings.Model.Model
-		if m.snapshot.Settings.Permission.Mode != "" {
-			mode = permissions.Mode(m.snapshot.Settings.Permission.Mode)
-		}
-		sessionID = m.snapshot.SessionID.String()
-		usage = m.snapshot.Usage
-		contextWindow = m.snapshot.Settings.ContextWindow
-		contextUsed = m.snapshot.ContextUsedTokens
-	}
-	var modeColor lipgloss.TerminalColor = colorMuted
-	switch mode {
-	case "auto":
-		modeColor = colorGo
-	}
-	modeBadge := lipgloss.NewStyle().Foreground(modeColor).Bold(true).Render(string(mode))
-
-	ws := truncateDisplay(sanitizeANSI(m.workspace), 24)
-
-	parts := make([]string, 0, len(m.statusItems))
-	items := m.statusItems
-	if sameStatusItems(items, defaultStatusItems) {
-		// The persistent footer owns model/effort/context. Keep the header
-		// empty after the welcome item, so a normal conversation does not repeat
-		// launch identity or settings above and below the transcript.
-		items = nil
-	}
-	for _, item := range items {
-		switch item {
-		case "version":
-			parts = append(parts, styleBrand.Render("ccdp")+" v"+appVersion)
-		case "model":
-			parts = append(parts, styleAssistant.Render(truncateDisplay(sanitizeANSI(modelName), max(1, m.width))))
-		case "mode":
-			parts = append(parts, "mode:"+modeBadge)
-		case "session":
-			parts = append(parts, "session:"+shortID(sanitizeANSI(sessionID)))
-		case "workspace":
-			parts = append(parts, ws)
-		case "context":
-			// Keep the runtime's authoritative context estimate visible. The
-			// usage counters are request accounting, not the live context
-			// projection, so a snapshot always wins above.
-			window := contextWindow
-			if window <= 0 {
-				break
-			}
-			used := contextUsed
-			if used < 0 {
-				used = 0
-			}
-			style := styleContextOK
-			if float64(used) >= float64(window)*0.8 {
-				style = styleContextWarn
-			}
-			parts = append(parts, style.Render(formatContextTokens(used)+"/"+formatContextTokens(window)))
-		}
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return fitLines(styleHeader.Render(strings.Join(parts, "  ·  ")), m.width)
-}
-
-func sameStatusItems(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
 
 // formatContextTokens keeps the context indicator compact without hiding
 // zero, sub-percent, or over-capacity estimates. It is intentionally only a
@@ -159,10 +75,22 @@ func (m *Model) footerHints() string {
 	case !m.lastEscape.IsZero() && time.Since(m.lastEscape) <= doubleEscapeInterval:
 		return "esc again to clear"
 	case len(m.cmdSug) > 0:
+		sel := m.cmdSug[min(m.cmdSugIdx, len(m.cmdSug)-1)]
 		if narrow {
-			return "↑↓ choose · tab · esc"
+			return "↑↓ 选择 · tab · esc"
 		}
-		return "↑↓ choose · tab complete · enter run · esc close"
+		if sel.NeedsArgs {
+			return "↑↓ 选择 · tab/enter 补全 · esc 关闭"
+		}
+		if sel.HasChildren {
+			return "↑↓ 选择 · tab 子命令 · enter 执行 · esc 关闭"
+		}
+		return "↑↓ 选择 · enter 执行 · tab 补全 · esc 关闭"
+	case m.cmdArgHint != "":
+		if narrow {
+			return "enter 执行 · esc"
+		}
+		return "enter 执行 · esc 关闭"
 	case m.fileMention != nil:
 		if narrow {
 			return "↑↓ choose · tab · esc"
@@ -211,10 +139,9 @@ func indentBlock(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderPersistentStatus is the compact, authoritative session footer. It is
-// deliberately independent of /statusline: users must be able to see the
-// active model, confirmed reasoning effort, and context estimate while a
-// selector, approval, question, or reader is open.
+// renderPersistentStatus is the compact, authoritative session footer. Users
+// can always see the active model, confirmed reasoning effort, and context
+// estimate while a selector, approval, question, or reader is open.
 type footerLabels struct{ model, permission, context, cache string }
 
 func (m *Model) renderPersistentStatus() string {

@@ -6,29 +6,11 @@ import (
 )
 
 // CommandExternal is the narrow external-command contract used by the
-// user-facing /git and GitHub command adapters. It is deliberately argv based
-// and does not expose a shell string or an arbitrary executable path.
+// user-facing /diff adapter. It is deliberately argv based and does not expose
+// a shell string or an arbitrary executable path.
 type ExternalCommand struct {
 	Program string   `json:"program"`
 	Args    []string `json:"args,omitempty"`
-}
-
-type ApplyCommand struct {
-	Path string `json:"path"`
-}
-
-type CheckpointAction string
-
-const (
-	CheckpointList    CheckpointAction = "list"
-	CheckpointCreate  CheckpointAction = "create"
-	CheckpointRestore CheckpointAction = "restore"
-)
-
-type CheckpointCommand struct {
-	Action  CheckpointAction `json:"action,omitempty"`
-	ID      string           `json:"id,omitempty"`
-	Summary string           `json:"summary,omitempty"`
 }
 
 type ExportCommand struct {
@@ -43,16 +25,13 @@ type InitCommand struct{}
 type WorkflowKind string
 
 const (
-	WorkflowReview       WorkflowKind = "review"
-	WorkflowCommitPushPR WorkflowKind = "commit_push_pr"
-	WorkflowRestore      WorkflowKind = "restore"
-	WorkflowMerge        WorkflowKind = "merge_child"
-	WorkflowIndex        WorkflowKind = "index"
+	WorkflowReview  WorkflowKind = "review"
+	WorkflowRestore WorkflowKind = "restore"
 )
 
-// WorkflowCommand is the typed payload for CommandRunWorkflow. Message is
-// required when preparing WorkflowCommitPushPR; WorkflowReview accepts an
-// optional message with additional review instructions.
+// WorkflowCommand is the typed payload for CommandRunWorkflow. WorkflowReview
+// accepts an optional message with additional review instructions;
+// WorkflowRestore create accepts an optional checkpoint summary in Message.
 type WorkflowCommand struct {
 	Parent      int               `json:"parent,omitempty"`
 	Kind        WorkflowKind      `json:"kind"`
@@ -64,12 +43,6 @@ type WorkflowCommand struct {
 	ID          string            `json:"id,omitempty"`
 	Mode        string            `json:"mode,omitempty"`
 	Paths       []string          `json:"paths,omitempty"`
-	Hunks       []string          `json:"hunks,omitempty"`
-	Remote      string            `json:"remote,omitempty"`
-	Branch      string            `json:"branch,omitempty"`
-	Title       string            `json:"title,omitempty"`
-	Body        string            `json:"body,omitempty"`
-	Draft       bool              `json:"draft,omitempty"`
 	Resolutions map[string]string `json:"resolutions,omitempty"`
 }
 
@@ -86,7 +59,7 @@ func (c WorkflowCommand) normalize() (WorkflowCommand, error) {
 		if (c.Action == "report" || c.Action == "save") && c.ID == "" {
 			return WorkflowCommand{}, fmt.Errorf("review report requires id")
 		}
-		if (c.ID != "" && c.Action != "report" && c.Action != "save") || c.Mode != "" || len(c.Hunks) > 0 || len(c.Resolutions) > 0 {
+		if (c.ID != "" && c.Action != "report" && c.Action != "save") || c.Mode != "" || len(c.Resolutions) > 0 {
 			return WorkflowCommand{}, fmt.Errorf("review accepts scope, refs and paths only")
 		}
 		if c.Scope == "" {
@@ -106,41 +79,27 @@ func (c WorkflowCommand) normalize() (WorkflowCommand, error) {
 		if c.Scope == "commit" && c.Commit == "" {
 			return WorkflowCommand{}, fmt.Errorf("commit review requires commit")
 		}
-	case WorkflowCommitPushPR:
-		if c.Scope != "" && c.Scope != "all" && c.Scope != "staged" {
-			return WorkflowCommand{}, fmt.Errorf("delivery scope must be all or staged")
-		}
-		if c.Action == "" {
-			c.Action = "prepare"
-		}
-		switch c.Action {
-		case "prepare", "apply", "resume", "inspect":
-		default:
-			return WorkflowCommand{}, fmt.Errorf("unknown delivery action %q", c.Action)
-		}
-		if (c.Action == "apply" || c.Action == "resume") && c.ID == "" {
-			return WorkflowCommand{}, fmt.Errorf("delivery requires plan id")
-		}
-		if err := validateCommandText("workflow message", c.Message, maxCommandSummary, c.Action == "prepare"); err != nil {
-			return WorkflowCommand{}, err
-		}
-		c.Message = strings.TrimSpace(c.Message)
-	case WorkflowRestore, WorkflowMerge:
+	case WorkflowRestore:
 		if c.Scope != "" && c.Scope != "agent" && c.Scope != "snapshot" {
 			return WorkflowCommand{}, fmt.Errorf("restore scope must be agent or snapshot")
-		}
-		if c.Kind == WorkflowMerge && c.Mode != "" && c.Mode != "code" {
-			return WorkflowCommand{}, fmt.Errorf("merge supports code mode only")
 		}
 		if c.Action == "" {
 			c.Action = "list"
 		}
 		switch c.Action {
-		case "list", "prepare", "apply", "recover":
+		case "list", "create", "prepare", "apply", "recover":
 		default:
 			return WorkflowCommand{}, fmt.Errorf("unknown action %q", c.Action)
 		}
-		if c.Action != "list" && c.ID == "" {
+		if c.Action == "create" {
+			if c.ID != "" {
+				return WorkflowCommand{}, fmt.Errorf("checkpoint create accepts no id")
+			}
+			if err := validateCommandText("checkpoint summary", c.Message, maxCommandSummary, false); err != nil {
+				return WorkflowCommand{}, err
+			}
+			c.Message = strings.TrimSpace(c.Message)
+		} else if c.Action != "list" && c.ID == "" {
 			return WorkflowCommand{}, fmt.Errorf("%s requires id", c.Action)
 		}
 		if c.Mode == "" {
@@ -151,13 +110,6 @@ func (c WorkflowCommand) normalize() (WorkflowCommand, error) {
 		default:
 			return WorkflowCommand{}, fmt.Errorf("unknown restore mode %q", c.Mode)
 		}
-	case WorkflowIndex:
-		if c.Action == "" {
-			c.Action = "status"
-		}
-		if c.Action != "status" && c.Action != "refresh" {
-			return WorkflowCommand{}, fmt.Errorf("index action must be status or refresh")
-		}
 	default:
 		return WorkflowCommand{}, fmt.Errorf("protocol: unknown workflow kind %q", c.Kind)
 	}
@@ -166,17 +118,9 @@ func (c WorkflowCommand) normalize() (WorkflowCommand, error) {
 			return WorkflowCommand{}, err
 		}
 	}
-	for _, v := range []string{c.Remote, c.Branch, c.Title, c.Body} {
-		if err := validateCommandText("delivery argument", v, maxCommandPathBytes, false); err != nil {
-			return WorkflowCommand{}, err
-		}
-	}
-	if strings.HasPrefix(c.Remote, "-") || strings.HasPrefix(c.Branch, "-") {
-		return WorkflowCommand{}, fmt.Errorf("invalid remote or branch")
-	}
 	if len(c.Resolutions) > 0 {
-		if c.Action != "prepare" || (c.Kind != WorkflowRestore && c.Kind != WorkflowMerge) {
-			return WorkflowCommand{}, fmt.Errorf("resolutions require restore or merge preparation")
+		if c.Action != "prepare" || c.Kind != WorkflowRestore {
+			return WorkflowCommand{}, fmt.Errorf("resolutions require restore preparation")
 		}
 		choices := map[string]string{}
 		for path, value := range c.Resolutions {
@@ -190,10 +134,9 @@ func (c WorkflowCommand) normalize() (WorkflowCommand, error) {
 		}
 		c.Resolutions = choices
 	}
-	if len(c.Paths) > 4096 || len(c.Hunks) > 4096 || len(c.Resolutions) > 4096 {
+	if len(c.Paths) > 4096 || len(c.Resolutions) > 4096 {
 		return WorkflowCommand{}, fmt.Errorf("too many selected changes")
 	}
-	c.Hunks = append([]string(nil), c.Hunks...)
 	c.Paths = append([]string(nil), c.Paths...)
 	for _, v := range c.Paths {
 		if err := validateCommandText("selected path", v, maxCommandPathBytes, true); err != nil {
@@ -215,10 +158,7 @@ const (
 	QueryMemory      QueryKind = "memory"
 	QueryMCP         QueryKind = "mcp"
 	QueryHooks       QueryKind = "hooks"
-	QueryProviders   QueryKind = "providers"
 	QuerySkills      QueryKind = "skills"
-	QueryStatus      QueryKind = "status"
-	QueryGitHub      QueryKind = "github"
 	QueryGoal        QueryKind = "goal"
 )
 
@@ -254,10 +194,6 @@ type HookSpecView struct {
 	Command string `json:"command"`
 	Timeout int    `json:"timeout,omitempty"`
 	Source  string `json:"source,omitempty"`
-}
-
-type WorkspaceCommand struct {
-	Path string `json:"path"`
 }
 
 type TrustProjectCommand struct {
@@ -303,7 +239,7 @@ func validateCommandText(field, value string, limit int, required bool) error {
 
 func (c ExternalCommand) normalize() (ExternalCommand, error) {
 	c.Program = strings.ToLower(strings.TrimSpace(c.Program))
-	if c.Program != "git" && c.Program != "gh" {
+	if c.Program != "git" {
 		return ExternalCommand{}, fmt.Errorf("protocol: external program %q is not allowed", c.Program)
 	}
 	if len(c.Args) > maxExternalArgs {
@@ -319,43 +255,6 @@ func (c ExternalCommand) normalize() (ExternalCommand, error) {
 	}
 	if total > maxExternalTotalSize {
 		return ExternalCommand{}, fmt.Errorf("protocol: external command exceeds %d bytes", maxExternalTotalSize)
-	}
-	return c, nil
-}
-
-func (c ApplyCommand) normalize() (ApplyCommand, error) {
-	if err := validateCommandText("apply path", c.Path, maxCommandPathBytes, true); err != nil {
-		return ApplyCommand{}, err
-	}
-	c.Path = strings.TrimSpace(c.Path)
-	return c, nil
-}
-
-func (c CheckpointCommand) normalize() (CheckpointCommand, error) {
-	if c.Action == "" {
-		c.Action = CheckpointList
-	}
-	switch c.Action {
-	case CheckpointList:
-		if c.ID != "" || c.Summary != "" {
-			return CheckpointCommand{}, fmt.Errorf("protocol: checkpoint list accepts no id or summary")
-		}
-	case CheckpointCreate:
-		if c.ID != "" {
-			return CheckpointCommand{}, fmt.Errorf("protocol: checkpoint create accepts no id")
-		}
-		if err := validateCommandText("checkpoint summary", c.Summary, maxCommandSummary, false); err != nil {
-			return CheckpointCommand{}, err
-		}
-	case CheckpointRestore:
-		if err := validateCommandText("checkpoint id", c.ID, maxCommandPathBytes, true); err != nil {
-			return CheckpointCommand{}, err
-		}
-		if c.Summary != "" {
-			return CheckpointCommand{}, fmt.Errorf("protocol: checkpoint restore accepts no summary")
-		}
-	default:
-		return CheckpointCommand{}, fmt.Errorf("protocol: unknown checkpoint action %q", c.Action)
 	}
 	return c, nil
 }

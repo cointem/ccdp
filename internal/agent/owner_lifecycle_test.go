@@ -124,7 +124,7 @@ func testInputCallbackCanSubmitToOwner(t *testing.T, callbackText string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		receipt, err := a.Submit(ctx, protocol.Command{ID: "callback-query", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryStatus}})
+		receipt, err := a.Submit(ctx, protocol.Command{ID: "callback-query", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}})
 		if err == nil && receipt.Rejected() {
 			err = fmt.Errorf("query rejected: %+v", receipt.Error)
 		}
@@ -210,7 +210,7 @@ func TestCatalogCallbackCanSubmitToOwner(t *testing.T) {
 	var once sync.Once
 	dispose := a.services.evbus.Subscribe(events.TopicToolChange, func(events.Topic, events.Payload) {
 		once.Do(func() {
-			receipt, err := a.Submit(ctx, protocol.Command{ID: "catalog-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryStatus}})
+			receipt, err := a.Submit(ctx, protocol.Command{ID: "catalog-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}})
 			if err == nil && receipt.Rejected() {
 				err = fmt.Errorf("query rejected: %+v", receipt.Error)
 			}
@@ -304,7 +304,7 @@ func TestLifecycleDeliveredImageCacheReleased(t *testing.T) {
 func TestLifecycleCommandDrainsPendingInput(t *testing.T) {
 	a, _ := formalCompletionAgent(t, &formalCompletionProvider{})
 	gate := make(chan struct{})
-	cmd := protocol.Command{ID: "audit-op", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryStatus}}
+	cmd := protocol.Command{ID: "audit-op", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}}
 	r := a.scheduleCommandOperation(cmd, "audit", func(context.Context) (string, error) { <-gate; return "done", nil })
 	if r.Rejected() {
 		t.Fatal(r.Error)

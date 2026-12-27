@@ -111,7 +111,7 @@ func TestSessionRepairLongHistoryRestoreAndRemove(t *testing.T) {
 	if err := a.appendHistory(messages.Message{ID: "repair-remove", Role: messages.RoleAssistant, Content: "remove this answer"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.removeMessagesCommand(protocol.Command{ID: "repair-remove-command", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandRemoveMessages, Remove: &protocol.RemoveMessages{Count: 1}}); err != nil {
+	if err := a.rewindMessagesCommand(protocol.Command{ID: "repair-rewind-command", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandRewindConversation, Rewind: &protocol.RewindConversation{Count: len(want)}}); err != nil {
 		t.Fatal(err)
 	}
 	assertHistory()

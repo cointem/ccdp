@@ -562,7 +562,7 @@ func TestReloadSettingsRevokesRemovedProjectRulesAndHooks(t *testing.T) {
 	ag.mu.Lock()
 	ag.services.trustStore = trust
 	ag.mu.Unlock()
-	changeSettingsForTest(t, ag, "")
+	reloadSettingsForTest(t, ag)
 	if decision, _ := ag.services.perms.Check("Bash", map[string]any{"command": "make build"}, permissions.KindShell); decision != permissions.DecisionAllow {
 		t.Fatalf("project allow rule was not loaded: %s", decision)
 	}
@@ -578,7 +578,7 @@ func TestReloadSettingsRevokesRemovedProjectRulesAndHooks(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changeSettingsForTest(t, ag, "")
+	reloadSettingsForTest(t, ag)
 	if decision, _ := ag.services.perms.Check("Bash", map[string]any{"command": "make build"}, permissions.KindShell); decision != permissions.DecisionAsk {
 		t.Fatalf("removed project allow rule remained active: %s", decision)
 	}

@@ -95,27 +95,6 @@ func (r *Resources) ScratchDir() string {
 	return r.scratchDir
 }
 
-// ReplaceScratch installs a prepared environment after all managed work has
-// joined. The old directory may still be used by unconfirmed descendants and
-// is deliberately retained; existing process output handles stay readable.
-func (r *Resources) ReplaceScratch(path string) {
-	r.mu.Lock()
-	r.scratchDir = path
-	r.environmentDir = filepath.Dir(path)
-	r.mu.Unlock()
-	r.Processes.mu.Lock()
-	r.Processes.logDir = filepath.Join(filepath.Dir(path), "logs")
-	r.Processes.mu.Unlock()
-}
-
-func (r *Resources) NewScratch() (string, error) {
-	root, err := execution.NewEnvironment(r.executorID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, "scratch"), nil
-}
-
 func (r *Resources) BindSandbox(sb *sandbox.Sandbox) {
 	if sb == nil {
 		return

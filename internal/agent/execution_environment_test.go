@@ -197,18 +197,18 @@ func TestQuarantinedWorkspaceAllowsChatAndIndependentWorkspace(t *testing.T) {
 		t.Fatal("quarantined write admitted")
 	}
 	previousScratch := a.services.resources.ScratchDir()
-	independent := t.TempDir()
-	changeSettingsForTest(t, a, independent)
-	if a.services.resources.ScratchDir() == previousScratch {
+	other := capabilityTestAgent(t)
+	independent := other.configSnapshot().Workspace
+	if other.services.resources.ScratchDir() == previousScratch {
 		t.Fatal("unconfirmed cache reused by independent workspace")
 	}
 	if err := old.CheckExecution(); err == nil {
-		t.Fatal("workspace switch cleared old quarantine")
+		t.Fatal("independent workspace cleared old quarantine")
 	}
-	if err := execution.CheckEnvironment(a.currentSandbox()); err != nil {
+	if err := execution.CheckEnvironment(other.currentSandbox()); err != nil {
 		t.Fatal(err)
 	}
-	if out, failed := executeTestTool(t, a, messages.ToolCall{ID: "new-workspace", Name: "Write", Arguments: map[string]any{"file_path": filepath.Join(independent, "ready.txt"), "content": "ready"}}); failed {
+	if out, failed := executeTestTool(t, other, messages.ToolCall{ID: "new-workspace", Name: "Write", Arguments: map[string]any{"file_path": filepath.Join(independent, "ready.txt"), "content": "ready"}}); failed {
 		t.Fatal(out)
 	}
 	if _, err := os.Stat(filepath.Join(independent, "ready.txt")); err != nil {
@@ -287,7 +287,7 @@ func TestReviewCancellationDuringGuardianHasNoWrite(t *testing.T) {
 }
 
 func TestBashCreatedFileRemainsReadableAfterSettingsChanges(t *testing.T) {
-	for _, change := range []string{"reload", "workspace", "sandbox"} {
+	for _, change := range []string{"reload", "sandbox"} {
 		t.Run(change, func(t *testing.T) {
 			cfg := isolatedTestConfig(t, "bash-read-environment")
 			a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true})
@@ -300,22 +300,17 @@ func TestBashCreatedFileRemainsReadableAfterSettingsChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			switch change {
-			case "workspace":
-				changeSettingsForTest(t, a, t.TempDir())
-			default:
-				cmd := protocol.Command{ID: "change-for-bash-read", Type: protocol.CommandReloadSettings, Reload: &protocol.ReloadCommand{}}
-				if change == "sandbox" {
-					cmd.Type, cmd.Reload = protocol.CommandSetSandboxPolicy, nil
-					cmd.SandboxPolicy = &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{AdditionalDirectories: []string{t.TempDir()}}}
-				}
-				receipt := submitTestCommand(t, a, cmd)
-				if receipt.Status == protocol.ReceiptScheduled {
-					receipt = waitFormalCommandReceipt(t, a, cmd.ID)
-				}
-				if receipt.Rejected() {
-					t.Fatalf("settings rejected: %+v", receipt)
-				}
+			cmd := protocol.Command{ID: "change-for-bash-read", Type: protocol.CommandReloadSettings, Reload: &protocol.ReloadCommand{}}
+			if change == "sandbox" {
+				cmd.Type, cmd.Reload = protocol.CommandSetSandboxPolicy, nil
+				cmd.SandboxPolicy = &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{AdditionalDirectories: []string{t.TempDir()}}}
+			}
+			receipt := submitTestCommand(t, a, cmd)
+			if receipt.Status == protocol.ReceiptScheduled {
+				receipt = waitFormalCommandReceipt(t, a, cmd.ID)
+			}
+			if receipt.Rejected() {
+				t.Fatalf("settings rejected: %+v", receipt)
 			}
 			policy := a.services.sandbox.Snapshot()
 			if len(policy.ScratchDirs) != 1 || policy.ScratchDirs[0] != scratch {

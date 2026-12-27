@@ -2,14 +2,12 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"ccdp/internal/atomicfile"
 	"ccdp/internal/execution"
@@ -19,18 +17,10 @@ import (
 	"ccdp/internal/workspace"
 )
 
-const (
-	// commandFileLimit bounds the /apply source file. Unified patches stay on
-	// this file path and are not converted into SubmitInput.Text; textual plans
-	// are additionally subject to protocol.MaxSubmitInputTextBytes when they
-	// enter the normal user-turn path.
-	commandFileLimit   = 16 << 20
-	commandOutputLimit = 512 << 10
-)
+const commandOutputLimit = 512 << 10
 
-// applyExternalCommand is the runtime endpoint for /git and the deliberately
-// narrow GitHub command adapter. It accepts only argv values from protocol;
-// there is no shell-string escape hatch at this boundary.
+// applyExternalCommand is the runtime endpoint for /diff. It accepts only argv
+// values from protocol; there is no shell-string escape hatch at this boundary.
 func (a *Agent) applyExternalCommand(cmd protocol.Command) protocol.Receipt {
 	ext := cmd.External
 	if ext == nil {
@@ -112,103 +102,6 @@ func truncateRunes(s string, maxLen int) string {
 		return s
 	}
 	return string(r[:maxLen]) + "…"
-}
-
-// applyApplyCommand reads a bounded plan/patch file in the runtime so the TUI
-// never performs a second execution path. A textual plan becomes an ordinary
-// user input; a unified patch is applied by the same gated execution runner as
-// every other git mutation.
-func (a *Agent) applyApplyCommand(cmd protocol.Command) protocol.Receipt {
-	if cmd.Apply == nil {
-		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, "apply payload is required")
-	}
-	a.mu.Lock()
-	path, err := a.commandPathLocked(cmd.Apply.Path, false)
-	a.mu.Unlock()
-	if err != nil {
-		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, err.Error())
-	}
-	if err := validateCommandFile(path, commandFileLimit); err != nil {
-		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, fmt.Sprintf("read apply file: %v", err))
-	}
-	return a.scheduleCommandOperation(cmd, "apply", func(ctx context.Context) (string, error) {
-		content, err := readBoundedCommandFile(ctx, path, commandFileLimit)
-		if err != nil {
-			return "", fmt.Errorf("read apply file: %w", err)
-		}
-		if !looksLikeUnifiedPatch(content) {
-			text := "Apply the following plan in the current workspace, following normal approval and sandbox policy.\n\n" + content
-			receipt, err := a.admitInputFromWorker(protocol.Command{ID: cmd.ID, SessionID: cmd.SessionID,
-				Type: protocol.CommandSubmitInput, Input: &protocol.SubmitInput{ID: protocol.InputID(cmd.ID), Text: text, Strategy: protocol.InputSteer}})
-			if err != nil {
-				return "", err
-			}
-			if receipt.Rejected() {
-				if receipt.Error != nil {
-					return "", receipt.Error
-				}
-				return "", errors.New("apply plan was rejected")
-			}
-			return "plan submitted for normal approval", nil
-		}
-		args := map[string]any{"command": "git apply --whitespace=nowarn -"}
-		if err := a.precheckCommand("Bash", args, permissions.KindShell); err != nil {
-			return "", err
-		}
-		if err := a.authorizeCommand(ctx, cmd.ID, "Bash", args, permissions.KindShell); err != nil {
-			return "", err
-		}
-		a.mu.Lock()
-		sb, dir := a.services.sandbox, a.services.cfg.Workspace
-		a.mu.Unlock()
-		res, err := execution.RunArgv(ctx, []string{"git", "apply", "--whitespace=nowarn", "-"}, execution.Request{
-			Context: ctx, Dir: dir, Sandbox: sb, Input: strings.NewReader(content),
-			Env: execution.SanitizedEnvironment(os.Environ()), OutputLimit: commandOutputLimit})
-		if err != nil {
-			return strings.TrimSpace(res.Output), err
-		}
-		if res.TimedOut {
-			return strings.TrimSpace(res.Output), errors.New("git apply timed out")
-		}
-		if res.ExitCode != 0 {
-			return strings.TrimSpace(res.Output), fmt.Errorf("git apply exited with status %d", res.ExitCode)
-		}
-		return strings.TrimSpace(res.Output), nil
-	})
-}
-
-func (a *Agent) applyCheckpointCommand(cmd protocol.Command) protocol.Receipt {
-	if cmd.Checkpoint == nil {
-		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, "checkpoint payload is required")
-	}
-	return a.scheduleCommandOperation(cmd, "checkpoint", func(ctx context.Context) (string, error) {
-		switch cmd.Checkpoint.Action {
-		case protocol.CheckpointList:
-			points, e := a.recoveryPoints()
-			if e != nil {
-				return "", e
-			}
-			b, e := json.MarshalIndent(map[string]any{"recovery_points": points}, "", "  ")
-			return string(b), e
-		case protocol.CheckpointCreate:
-			p, e := a.captureRecoveryPoint(ctx, string(cmd.ID), cmd.Checkpoint.Summary)
-			if e != nil {
-				return "", e
-			}
-			p.After = p.Before
-			if _, e = a.commitAuxiliary(p.ID+"-sealed", p); e != nil {
-				return "", e
-			}
-			return "checkpoint " + p.ID + " created; /rewind prepare " + p.ID + " --mode both previews recovery", nil
-		case protocol.CheckpointRestore:
-			id := cmd.Checkpoint.ID
-			next := cmd
-			next.Workflow = &protocol.WorkflowCommand{Kind: protocol.WorkflowRestore, Action: "prepare", ID: id, Mode: "code", Scope: "snapshot"}
-			return a.runRestore(ctx, next)
-		default:
-			return "", errors.New("unknown checkpoint action")
-		}
-	})
 }
 
 func (a *Agent) applyExportCommand(cmd protocol.Command) protocol.Receipt {
@@ -305,27 +198,6 @@ func (a *Agent) applyWorkflowCommand(cmd protocol.Command) protocol.Receipt {
 		return a.scheduleOperation(cmd, "review", func(ctx context.Context) (string, error) { return a.launchReview(cmd) }, operationConcurrent)
 	case protocol.WorkflowRestore:
 		return a.scheduleCommandOperation(cmd, "restore", func(ctx context.Context) (string, error) { return a.runRestore(ctx, cmd) })
-	case protocol.WorkflowMerge:
-		return a.scheduleCommandOperation(cmd, "merge child", func(ctx context.Context) (string, error) { return a.runMergeChild(ctx, cmd) })
-	case protocol.WorkflowIndex:
-		return a.scheduleCommandOperation(cmd, "index", func(ctx context.Context) (string, error) {
-			a.mu.Lock()
-			root := a.services.cfg.Workspace
-			policy := a.services.sandbox.Snapshot()
-			a.mu.Unlock()
-			paths, err := workspace.Inventory(ctx, root, policy)
-			if err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("%d files in the complete accessible inventory. Use Glob/LS for paths and Rg for text. CodeNavigate supports outline, definition and references when a trusted language server is configured.", len(paths)), nil
-		})
-	case protocol.WorkflowCommitPushPR:
-		return a.scheduleCommandOperation(cmd, "delivery", func(ctx context.Context) (string, error) {
-			if cmd.Workflow.Action == "apply" || cmd.Workflow.Action == "resume" {
-				return a.applyDelivery(ctx, cmd)
-			}
-			return a.prepareDelivery(ctx, cmd)
-		})
 	default:
 		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, fmt.Sprintf("unknown workflow %q", cmd.Workflow.Kind))
 	}
@@ -452,56 +324,6 @@ func commandPathWithin(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func validateCommandFile(path string, limit int64) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("file is not a regular file")
-	}
-	if info.Size() > limit {
-		return fmt.Errorf("file exceeds %d bytes", limit)
-	}
-	return nil
-}
-
-func readBoundedCommandFile(ctx context.Context, path string, limit int64) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	default:
-	}
-	// O_NONBLOCK prevents a path swapped to a FIFO after the admission stat
-	// from wedging the command worker. Fstat closes the race before reading.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if info, statErr := f.Stat(); statErr != nil {
-		return "", statErr
-	} else if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("file is not a regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return "", err
-	}
-	if int64(len(data)) > limit {
-		return "", fmt.Errorf("file exceeds %d bytes", limit)
-	}
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	default:
-	}
-	return string(data), nil
-}
-
 func formatExternalCommand(argv []string) string {
 	parts := make([]string, len(argv))
 	for i, arg := range argv {
@@ -518,42 +340,5 @@ func externalCommandReadOnly(argv []string) bool {
 	if len(argv) < 2 {
 		return false
 	}
-	if argv[0] == "gh" {
-		if len(argv) < 3 {
-			return len(argv) == 2 && argv[1] == "--version"
-		}
-		if !((argv[1] == "pr" && (argv[2] == "view" || argv[2] == "list")) ||
-			(argv[1] == "issue" && (argv[2] == "view" || argv[2] == "list")) ||
-			(argv[1] == "repo" && argv[2] == "view")) {
-			return false
-		}
-		return !hasExternalWriteFlag(argv[3:])
-	}
 	return permissions.ReadOnlyGitArguments(argv)
-}
-
-func hasExternalWriteFlag(args []string) bool {
-	for _, arg := range args {
-		switch {
-		case arg == "-o", arg == "--output", strings.HasPrefix(arg, "--output="):
-			return true
-		case arg == "--web", arg == "--edit", arg == "--delete-branch", arg == "--merge", arg == "--close", arg == "--reopen", arg == "--approve", arg == "--comment", arg == "--add-label", arg == "--remove-label":
-			return true
-		}
-	}
-	return false
-}
-
-func looksLikeUnifiedPatch(content string) bool {
-	lines := strings.Split(content, "\n")
-	if len(lines) > 8 {
-		lines = lines[:8]
-	}
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "diff --git ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
-			return true
-		}
-	}
-	return false
 }

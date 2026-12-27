@@ -184,7 +184,7 @@ func (t *resumeTaskState) claim() {
 
 func (m *Model) openResumeSession(id string) tea.Cmd {
 	if m.routing != nil && m.sessionID != m.routing.rootID {
-		m.pushStatus("return to /root before resuming another root session")
+		m.pushStatus("return to /agent root before resuming another root session")
 		return nil
 	}
 	id = strings.TrimSpace(id)

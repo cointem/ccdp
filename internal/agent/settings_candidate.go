@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,9 +22,7 @@ import (
 )
 
 type settingsCandidate struct {
-	workspaceChange bool
-	freshScratch    string
-	cfg             config.Config
+	cfg config.Config
 	// sourceSandboxRevision binds preparation to the live policy generation it
 	// observed. A candidate must not overwrite a policy published while its
 	// project/provider inputs were being resolved outside settingsCommitMu.
@@ -76,7 +73,7 @@ func (a *Agent) prepareSettingsCandidate(workspace string) (*settingsCandidate, 
 	effective := base
 	config.ApplyProjectSettings(&effective, &project)
 	effective.Workspace = workspace
-	// Reload/cd are workspace/config mutations, not model-selection commands.
+	// Reload is a config mutation, not a model-selection command.
 	// Keep the active model identity, but resolve its provider again against a
 	// cloned catalog so an endpoint/key change cannot reuse a stale generated
 	// HTTP adapter. This also rebuilds the operator capability wrapper when the
@@ -136,8 +133,7 @@ func (a *Agent) commitSettingsCandidateContext(ctx context.Context, candidate *s
 	a.settingsCommitMu.Lock()
 	defer a.settingsCommitMu.Unlock()
 	a.mu.Lock()
-	independentWorkspace := candidate.workspaceChange && a.services.sandbox != nil && !samePath(a.services.sandbox.Workspace, candidate.cfg.Workspace)
-	if a.capabilities.capabilityRevoking && !independentWorkspace {
+	if a.capabilities.capabilityRevoking {
 		a.mu.Unlock()
 		return fmt.Errorf("sandbox capability revocation is in progress")
 	}
@@ -169,40 +165,18 @@ func (a *Agent) commitSettingsCandidateContext(ctx context.Context, candidate *s
 	var quiescenceRevision uint64
 	durable := false
 	policyPublished := false
-	defer func() {
-		if !policyPublished && candidate.freshScratch != "" {
-			_ = os.RemoveAll(filepath.Dir(candidate.freshScratch))
-		}
-	}()
 	if policyTightened {
 		// Tightening always invalidates and joins old work. The sticky witness
 		// controls whether success can be confirmed, not whether this protocol
 		// runs at all.
 		a.settingsCommitMu.Unlock()
-		scope, err := a.requestQuiescence(ctx, false, independentWorkspace)
+		scope, err := a.requestQuiescence(ctx, false)
 		if err == nil {
 			err = scope.drain()
 		}
 		a.settingsCommitMu.Lock()
-		if err != nil && !(independentWorkspace && scope != nil && scope.managedStopped && execution.CheckEnvironment(candidate.sandbox) == nil) {
+		if err != nil {
 			return fmt.Errorf("sandbox settings change cannot be confirmed because old-policy descendants may remain: %w", err)
-		}
-		if independentWorkspace && oldSandbox.ExternalExecutionPossible() {
-			// An independent workspace must not reuse caches writable by an
-			// old detached descendant. Retain old logs for Process.read, but
-			// deny direct access and prepare a fresh scratch before MCP starts.
-			fresh, prepareErr := a.services.resources.NewScratch()
-			if prepareErr != nil {
-				return prepareErr
-			}
-			candidate.freshScratch = fresh
-			for _, root := range candidate.sandbox.ScratchDirs {
-				candidate.sandbox.DisallowedDirs = append(candidate.sandbox.DisallowedDirs, root)
-			}
-			candidate.sandbox.ScratchDirs = nil
-			candidate.sandbox.AddScratchDir(fresh)
-			candidate.sandbox.AddReadOnlyDir(filepath.Join(filepath.Dir(fresh), "logs"))
-			candidate.sandbox.AddArtifactRoot(filepath.Join(filepath.Dir(fresh), "logs"))
 		}
 		quiesced = true
 		quiescenceRevision = scope.revision
@@ -276,7 +250,7 @@ func (a *Agent) commitSettingsCandidateContext(ctx context.Context, candidate *s
 
 // settingsForCandidateLocked converts a resolved candidate into the
 // credential-free session settings projection. It intentionally uses the
-// currently active provider binding for model identity: reload/cd do not
+// currently active provider binding for model identity: reload does not
 // silently switch a live model just because a project file changed.
 func (a *Agent) settingsForCandidateLocked(candidate *settingsCandidate) session.Settings {
 	settings := a.sessionSettingsLocked()
@@ -417,10 +391,10 @@ type sandboxQuiescence struct {
 	turn, operations interface{ Wait() }
 }
 
-func (a *Agent) beginSandboxQuiescence(ownerCtx context.Context, closeMCP bool, allowPending ...bool) (*sandboxQuiescence, error) {
+func (a *Agent) beginSandboxQuiescence(ownerCtx context.Context, closeMCP bool) (*sandboxQuiescence, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.capabilities.capabilityRevoking && (len(allowPending) == 0 || !allowPending[0]) {
+	if a.capabilities.capabilityRevoking {
 		return nil, errors.New("sandbox capability revocation is already pending")
 	}
 	a.capabilities.capabilityRevoking = true
@@ -528,7 +502,7 @@ func (a *Agent) settingsPreparationPending() bool {
 }
 func settingsMutationCommand(kind protocol.CommandType) bool {
 	switch kind {
-	case protocol.CommandSetModel, protocol.CommandSetGeneration, protocol.CommandSetPermissionPolicy, protocol.CommandSetSandboxPolicy, protocol.CommandRevokeCapabilities, protocol.CommandReloadSettings, protocol.CommandSetWorkspace, protocol.CommandTrustProject, protocol.CommandProjectMemory:
+	case protocol.CommandSetModel, protocol.CommandSetGeneration, protocol.CommandSetPermissionPolicy, protocol.CommandSetSandboxPolicy, protocol.CommandRevokeCapabilities, protocol.CommandReloadSettings, protocol.CommandTrustProject, protocol.CommandProjectMemory:
 		return true
 	default:
 		return false

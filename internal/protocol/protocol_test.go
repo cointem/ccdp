@@ -66,26 +66,21 @@ func TestNormalizeCopiesPolicyPayloadsAndPreservesExplicitEmpty(t *testing.T) {
 
 func TestNormalizeExtensionCommandsAndBounds(t *testing.T) {
 	command := Command{ID: "git", SessionID: "session", Type: CommandExternal,
-		External: &ExternalCommand{Program: " GIT ", Args: []string{"status", "--short"}}}
+		External: &ExternalCommand{Program: " GIT ", Args: []string{"diff"}}}
 	normalized, err := command.Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if normalized.External.Program != "git" || normalized.External.Args[0] != "status" {
+	if normalized.External.Program != "git" || normalized.External.Args[0] != "diff" {
 		t.Fatalf("external command was not normalized: %+v", normalized.External)
 	}
 	if _, err := (Command{ID: "bad", SessionID: "session", Type: CommandExternal,
 		External: &ExternalCommand{Program: "sh"}}).Normalize(); err == nil {
 		t.Fatal("arbitrary external executable was accepted")
 	}
-	if _, err := (Command{ID: "bad-apply", SessionID: "session", Type: CommandApply,
-		Apply: &ApplyCommand{Path: ""}}).Normalize(); err == nil {
-		t.Fatal("empty apply path was accepted")
-	}
-	checkpoint, err := (Command{ID: "checkpoint", SessionID: "session", Type: CommandCheckpoint,
-		Checkpoint: &CheckpointCommand{}}).Normalize()
-	if err != nil || checkpoint.Checkpoint.Action != CheckpointList {
-		t.Fatalf("checkpoint default action = %+v, err=%v", checkpoint.Checkpoint, err)
+	if _, err := (Command{ID: "bad-gh", SessionID: "session", Type: CommandExternal,
+		External: &ExternalCommand{Program: "gh"}}).Normalize(); err == nil {
+		t.Fatal("gh external executable was accepted")
 	}
 }
 
@@ -106,12 +101,12 @@ func TestNormalizeWorkflowCommands(t *testing.T) {
 			},
 		},
 		{
-			name: "commit",
-			command: Command{ID: "commit", SessionID: "session", Type: CommandRunWorkflow,
-				Workflow: &WorkflowCommand{Kind: WorkflowCommitPushPR, Message: "  ship it  "}},
+			name: "restore-create",
+			command: Command{ID: "restore-create", SessionID: "session", Type: CommandRunWorkflow,
+				Workflow: &WorkflowCommand{Kind: WorkflowRestore, Action: "create", Message: "  before refactor  "}},
 			check: func(t *testing.T, command Command) {
-				if command.Workflow == nil || command.Workflow.Kind != WorkflowCommitPushPR || command.Workflow.Message != "ship it" {
-					t.Fatalf("normalized commit workflow = %#v", command.Workflow)
+				if command.Workflow == nil || command.Workflow.Kind != WorkflowRestore || command.Workflow.Action != "create" || command.Workflow.Message != "before refactor" {
+					t.Fatalf("normalized restore create workflow = %#v", command.Workflow)
 				}
 			},
 		},
@@ -131,12 +126,10 @@ func TestNormalizeRejectsInvalidWorkflowCommands(t *testing.T) {
 	cases := []Command{
 		{ID: "unknown", SessionID: "session", Type: CommandRunWorkflow,
 			Workflow: &WorkflowCommand{Kind: WorkflowKind("other")}},
-		{ID: "missing-message", SessionID: "session", Type: CommandRunWorkflow,
-			Workflow: &WorkflowCommand{Kind: WorkflowCommitPushPR}},
 		{ID: "nul-message", SessionID: "session", Type: CommandRunWorkflow,
-			Workflow: &WorkflowCommand{Kind: WorkflowCommitPushPR, Message: "bad\x00message"}},
+			Workflow: &WorkflowCommand{Kind: WorkflowReview, Message: "bad\x00message"}},
 		{ID: "long-message", SessionID: "session", Type: CommandRunWorkflow,
-			Workflow: &WorkflowCommand{Kind: WorkflowCommitPushPR, Message: strings.Repeat("x", maxCommandSummary+1)}},
+			Workflow: &WorkflowCommand{Kind: WorkflowRestore, Action: "create", Message: strings.Repeat("x", maxCommandSummary+1)}},
 	}
 	for _, command := range cases {
 		if _, err := command.Normalize(); err == nil {

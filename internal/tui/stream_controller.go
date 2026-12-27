@@ -164,7 +164,7 @@ type reconnectMsg struct {
 func (m *Model) scheduleReconnect() tea.Cmd {
 	m.watchDisconnected = true
 	if m.snapshot.Phase == protocol.PhaseClosed || m.snapshot.Closing || m.watchRetry >= 5 {
-		m.pushStatus("connection closed · /reconnect · draft preserved")
+		m.pushStatus("connection closed · draft preserved")
 		return nil
 	}
 	m.watchRetry++
@@ -173,15 +173,4 @@ func (m *Model) scheduleReconnect() tea.Cmd {
 	return tea.Tick(delay, func(time.Time) tea.Msg {
 		return reconnectMsg{sessionID: sid, generation: generation}
 	})
-}
-
-func (m *Model) reconnect() tea.Cmd {
-	if m.subscription != nil {
-		_ = m.subscription.Close()
-		m.subscription = nil
-	}
-	m.watchGeneration++
-	m.watchRetry = 0
-	m.watchDisconnected = true
-	return m.openWatchCmd()
 }

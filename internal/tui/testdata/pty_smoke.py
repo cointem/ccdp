@@ -123,7 +123,7 @@ def run_fixture(binary, width, height):
         os.write(master,b"/")
         drain()
         menu = frame("command-overlay")
-        assert "/agents" in menu or "/add-dir" in menu, "command menu missing"
+        assert "/agents" in menu or "/sandbox" in menu, "command menu missing"
         assert footer_row() == anchor, "command menu moved footer"
         menu_top = next(y for y,line in enumerate(screen.display) if line.strip() and set(line.strip()) == {"─"})
         assert list(screen.display)[:menu_top] == history_before[:menu_top], "command menu moved uncovered history"

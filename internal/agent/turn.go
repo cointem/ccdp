@@ -34,6 +34,8 @@ func (a *Agent) beginTurnLocked(label, text string) {
 	a.turn.workLabel = label
 	a.lifecycle.lastTurn = &protocol.TurnOutcome{TurnID: protocol.TurnID(fmt.Sprintf("%d", a.sequences.turnSeq)), Status: protocol.TurnRunning}
 	a.conversation.goalTurnCalls = 0
+	a.conversation.goalTurnSucceededTool = false
+	a.conversation.goalTurnFailedExec = false
 	a.conversation.turnGoalID = ""
 	if a.conversation.durable.Goal != nil && a.conversation.durable.Goal.Status == protocol.GoalActive {
 		a.conversation.turnGoalID = a.conversation.durable.Goal.ID

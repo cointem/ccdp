@@ -128,10 +128,6 @@ type Model struct {
 	// viewport back down; returning to the bottom enables it again.
 	followOutput bool
 
-	// statusItems configures which items render in the header statusline
-	// (/statusline). Valid tokens: version model mode session workspace context effort.
-	statusItems []string
-
 	// autoResume opens the session picker on first render (ccdp -c).
 	autoResume bool
 
@@ -150,7 +146,6 @@ const (
 	selectorVerbosity selectorActionKind = "verbosity"
 	selectorModel     selectorActionKind = "model"
 	selectorMode      selectorActionKind = "mode"
-	selectorRewind    selectorActionKind = "rewind"
 	selectorResume    selectorActionKind = "resume"
 	selectorAgent     selectorActionKind = "agent"
 	selectorHooks     selectorActionKind = "hooks"
@@ -159,9 +154,6 @@ const (
 type selectorAction struct {
 	Kind selectorActionKind
 }
-
-// defaultStatusItems is what the header shows unless /statusline changes it.
-var defaultStatusItems = []string{"version", "model", "workspace", "mode", "context"}
 
 type watchOpenedMsg struct {
 	sub        protocol.Subscription
@@ -247,7 +239,6 @@ func NewWithClient(client protocol.SessionClient, workspace string, autoResume b
 		autoResume:      autoResume,
 		followOutput:    true,
 		transcriptState: transcriptState{inlineMode: true},
-		statusItems:     append([]string(nil), defaultStatusItems...),
 	}
 	m.watchCtx, m.watchCancel = context.WithCancel(context.Background())
 	if client != nil {

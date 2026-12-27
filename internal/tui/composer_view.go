@@ -27,12 +27,14 @@ type composerState struct {
 	history              []string
 	historyIdx           int
 	historyDraft         *composerDraft
-	// cmdSug is the live slash-command autocomplete list (popup above the
-	// input) while the user is typing a command name after "/". cmdSugIdx is
-	// the highlighted entry; navigation covers the complete result set while
-	// the popup renders a small window around the selection.
-	cmdSug    []string
-	cmdSugIdx int
+	// cmdSug is the live slash-command / subcommand autocomplete list rendered
+	// flush above the composer while the user is typing a "/" command.
+	// cmdArgHint shows a single-line parameter usage hint once a command or
+	// subcommand with free-form arguments is followed by whitespace.
+	cmdSug     []cmdSuggestion
+	cmdSugIdx  int
+	cmdArgHint string
+	cmdArgCmd  string
 
 	// histSearch is the transient reverse-search state opened by ctrl+r. It is
 	// nil except while the search prompt owns the key stream.
@@ -122,61 +124,105 @@ func paintComposerBackground(view string) string {
 	}) + "\x1b[0m"
 }
 
-// renderCmdSuggest draws the slash-command autocomplete popup above the input
-// while the user is typing a "/" command. The highlighted entry carries a ❯.
+// cmdSuggestion is one entry in the live slash-command / subcommand palette.
+type cmdSuggestion struct {
+	Name        string
+	Label       string
+	InsertText  string
+	Description string
+	Meta        string
+	HasChildren bool
+	NeedsArgs   bool
+}
+
+// renderCmdSuggest draws the slash-command / subcommand palette flush above
+// the composer with fixed two-column alignment and dynamic current-state hints.
 func (m *Model) renderCmdSuggest() string {
-	if len(m.cmdSug) == 0 {
+	if len(m.cmdSug) == 0 && m.cmdArgHint == "" {
 		return ""
 	}
+	width := 76
+	if m.width > 0 {
+		width = max(8, m.width)
+	}
+	inner := max(4, width-2)
+	divider := styleDivider.Render(strings.Repeat("─", width))
+
+	if len(m.cmdSug) == 0 {
+		prefix := styleCmdSugSel.Render(truncateDisplay(m.cmdArgCmd, max(1, inner/2)))
+		hint := ""
+		if rem := inner - lipgloss.Width(prefix) - 4; rem > 0 {
+			hint = "  " + styleCmdDesc.Render(truncateDisplay(m.cmdArgHint, rem))
+		}
+		return divider + "\n  " + prefix + hint
+	}
+
 	start, end := m.cmdSuggestionWindow()
 	visible := m.cmdSug[start:end]
-	available := 72
-	if m.width > 0 {
-		available = max(4, m.width-6)
-	}
-	maxName := 0
-	for _, name := range visible {
-		if l := lipgloss.Width("/" + name); l > maxName {
-			maxName = l
+
+	// Compute a stable left-column width across the entire result set so
+	// scrolling never makes the description column jump sideways.
+	colWidth := 16
+	for _, item := range m.cmdSug {
+		if w := lipgloss.Width(item.Label); w > colWidth {
+			colWidth = w
 		}
 	}
-	maxName = min(maxName, max(1, available-4))
+	maxCol := max(8, min(24, inner/2))
+	colWidth = min(colWidth, maxCol)
+
 	var sb strings.Builder
-	for i, name := range visible {
+	sb.WriteString(divider)
+	sb.WriteByte('\n')
+	for i, item := range visible {
 		absolute := start + i
-		label := truncateDisplay("/"+name, maxName)
-		label += strings.Repeat(" ", max(0, maxName-lipgloss.Width(label)))
-		description := ""
-		if entry, ok := commandCatalog.Lookup(name); ok {
-			description = entry.Help
-		} else if custom := m.findCustomCommand(name); custom != nil {
-			description = "custom command · " + custom.source + " scope"
+		selected := absolute == m.cmdSugIdx
+
+		labelText := truncateDisplay(item.Label, colWidth)
+		pad := strings.Repeat(" ", max(0, colWidth-lipgloss.Width(labelText)))
+
+		prefix := "  "
+		labelStyle := styleCmdSug
+		descStyle := styleCmdDesc
+		metaStyle := styleStatus
+		if selected {
+			prefix = styleCmdSugSel.Render("❯") + " "
+			labelStyle = styleCmdSugSel
+			descStyle = styleCmdDescSel
+			metaStyle = styleCmdMeta
 		}
-		remaining := max(1, available-2-maxName-2)
-		if description != "" {
-			description = truncateDisplay(description, remaining)
+
+		sb.WriteString(" ")
+		sb.WriteString(prefix)
+		sb.WriteString(labelStyle.Render(labelText))
+		sb.WriteString(pad)
+
+		descBudget := max(0, inner-3-colWidth-2)
+		if descBudget > 0 && (item.Description != "" || item.Meta != "") {
+			sb.WriteString("  ")
+			if item.Meta != "" {
+				metaText := " · " + item.Meta
+				metaWidth := lipgloss.Width(metaText)
+				if item.Description != "" && metaWidth+4 < descBudget {
+					sb.WriteString(descStyle.Render(truncateDisplay(item.Description, descBudget-metaWidth)))
+					sb.WriteString(metaStyle.Render(metaText))
+				} else if item.Description != "" {
+					sb.WriteString(descStyle.Render(truncateDisplay(item.Description, descBudget)))
+				} else {
+					sb.WriteString(metaStyle.Render(truncateDisplay(item.Meta, descBudget)))
+				}
+			} else {
+				sb.WriteString(descStyle.Render(truncateDisplay(item.Description, descBudget)))
+			}
 		}
-		line := label
-		if description != "" {
-			line += "  " + styleStatus.Render(description)
-		}
-		if absolute == m.cmdSugIdx {
-			line = "❯ " + styleCmdSugSel.Render(line)
-		} else {
-			line = "  " + styleCmdSug.Render(line)
-		}
-		sb.WriteString(line)
-		sb.WriteString("\n")
+		sb.WriteByte('\n')
 	}
 	if len(m.cmdSug) > len(visible) {
-		sb.WriteString("  " + styleCmdSug.Render(fmt.Sprintf("↑/↓ %d–%d of %d  ·  fn+↑/↓ jump",
-			start+1, end, len(m.cmdSug))))
-		sb.WriteString("\n")
+		pos := fmt.Sprintf("   %d–%d / %d · ↑/↓ 滚动 · PgUp/PgDn 翻页", start+1, end, len(m.cmdSug))
+		sb.WriteString(styleHints.Render(truncateDisplay(pos, width)))
+		sb.WriteByte('\n')
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder(), true, false, false, false).
-		BorderForeground(colorBorder).
-		Padding(0, 1).
-		Render(strings.TrimRight(sb.String(), "\n")) + "\n"
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func (m *Model) cmdSuggestionWindow() (start, end int) {

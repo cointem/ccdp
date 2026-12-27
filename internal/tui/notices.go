@@ -264,6 +264,7 @@ type Operation struct {
 	InputText        string
 	TurnID           protocol.TurnID
 	Type             protocol.CommandType
+	GoalAction       string
 	Purpose          string
 	State            OperationState
 	ExpectedRevision uint64
@@ -309,6 +310,9 @@ func (m *operationStore) register(cmd protocol.Command, purpose string) {
 		frozen := cloneInputCommand(cmd)
 		op.InputCommand = &frozen
 		op.Recoverable = true
+	}
+	if cmd.Goal != nil {
+		op.GoalAction = cmd.Goal.Action
 	}
 	m.operations[cmd.ID] = op
 	m.latestOperation = cmd.ID

@@ -276,6 +276,7 @@ func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCoun
 		return stepOutcome{err: err}
 	}
 	if toolErr == nil {
+		a.recordGoalToolResults(calls, results)
 		for i, result := range results {
 			message := messages.NewToolResult(calls[i], result.Output, result.IsError)
 			a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(message.Role), Content: message.Content})

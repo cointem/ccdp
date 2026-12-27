@@ -44,7 +44,7 @@ func (m *Model) activePanel() panelKind {
 		return panelHistorySearch
 	case m.showContextDetail:
 		return panelContext
-	case len(m.cmdSug) > 0:
+	case len(m.cmdSug) > 0 || m.cmdArgHint != "":
 		return panelCommands
 	case m.fileMention != nil:
 		return panelFiles
@@ -131,7 +131,7 @@ func (m *Model) bottomSurface() string {
 
 func (m *Model) pendingDecisionSummary() string {
 	if m.watchDisconnected {
-		return fmt.Sprintf("! disconnected · retry %d/5 · /reconnect", m.watchRetry)
+		return fmt.Sprintf("! disconnected · retry %d/5", m.watchRetry)
 	}
 	n := 0
 	if m.approval != nil {
@@ -172,7 +172,7 @@ func (m *Model) openPendingDecision() tea.Cmd {
 
 func (m *Model) requestInterrupt() tea.Cmd {
 	if m.watchDisconnected {
-		m.pushStatus("disconnected · /reconnect before interrupting")
+		m.pushStatus("disconnected; wait for reconnection before interrupting")
 		return nil
 	}
 	if m.interruptRequested {

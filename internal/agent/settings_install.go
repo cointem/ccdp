@@ -109,9 +109,6 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 	*a.services.cfg = candidate.cfg
 	a.cancelDisabledMemoryHistoryLocked()
 	a.children.childSlots.setLimit(candidate.cfg.MaxConcurrentAgents)
-	if candidate.workspaceChange {
-		a.services.baseCfg.Workspace = candidate.cfg.Workspace
-	}
 	if binding.client != nil {
 		a.modelsState.usedFallback = false
 		a.modelsState.activeBinding = binding
@@ -120,9 +117,6 @@ func (a *Agent) installSettingsCandidate(input settingsCandidateInstall) error {
 		a.modelsState.activeModel = binding.model
 	}
 	a.services.sandbox = candidate.sandbox
-	if candidate.freshScratch != "" && a.services.resources != nil {
-		a.services.resources.ReplaceScratch(candidate.freshScratch)
-	}
 	a.services.cfg.PermissionMode = string(candidate.mode)
 	a.sequences.settingsRev = nextRevision
 	if policyTightened {
@@ -360,30 +354,6 @@ func (a *Agent) applySandboxPolicy(cmd protocol.Command, owned ...bool) protocol
 		target.DisallowedDirectories = cloneStringSlice(p.DisallowedDirectories)
 		return nil
 	}, owned...)
-}
-
-func (a *Agent) setWorkspaceContext(ctx context.Context, abs string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return fmt.Errorf("workspace: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("workspace is not a directory: %s", abs)
-	}
-	candidate, err := a.prepareSettingsCandidate(abs)
-	if err != nil {
-		return err
-	}
-	candidate.workspaceChange = true
-	return a.commitSettingsCandidateContext(ctx, candidate)
 }
 
 // buildSandbox uses the same policy assembly for a candidate workspace and a

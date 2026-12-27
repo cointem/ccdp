@@ -133,7 +133,7 @@ func TestAutocompleteIncludesCustomCommands(t *testing.T) {
 	m.refreshCmdSuggest()
 	found := false
 	for _, s := range m.cmdSug {
-		if s == "deploy" {
+		if s.Name == "deploy" {
 			found = true
 		}
 	}

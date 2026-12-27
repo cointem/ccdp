@@ -471,7 +471,7 @@ func TestThemeChromeStaysWithinTerminal(t *testing.T) {
 			m.turnStarted = time.Now().Add(-75 * time.Second)
 			m.layout()
 			for name, output := range map[string]string{
-				"header": m.renderHeader(), "status": m.renderStatus(), "footer": m.renderFooter(),
+				"status": m.renderStatus(), "footer": m.renderFooter(),
 			} {
 				if !utf8.ValidString(output) || lipgloss.Width(output) > width || lipgloss.Height(output) != 1 {
 					t.Errorf("%s exceeds %d-column row: %q", name, width, output)

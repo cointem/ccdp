@@ -67,11 +67,11 @@ func TestCodingCLIUsesDurableOperation(t *testing.T) {
 	}
 	var out, err bytes.Buffer
 	// A fresh workspace starts with its configured defaults, without a consent flag.
-	code := runCodingCLI([]string{"index", "status", "-d", root, "--config-file", path}, &out, &err)
+	code := runCodingCLI([]string{"rewind", "list", "-d", root, "--config-file", path}, &out, &err)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, err.String())
 	}
-	if !strings.Contains(out.String(), "1 files") || !strings.Contains(err.String(), "session:") {
+	if strings.TrimSpace(out.String()) != "[]" || !strings.Contains(err.String(), "session:") {
 		t.Fatalf("output=%q diagnostics=%q", out.String(), err.String())
 	}
 }

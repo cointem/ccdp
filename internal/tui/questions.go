@@ -49,7 +49,7 @@ func (m *Model) handleQuestionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		if m.watchDisconnected {
-			// Leave the composer accessible for /reconnect without losing the draft.
+			// Leave the composer accessible without losing the draft while disconnected.
 			state.deferred = true
 			return m, nil
 		}
@@ -147,7 +147,7 @@ func (s *questionState) toggle() {
 func (m *Model) submitQuestion(cancelled bool) tea.Cmd {
 	s := m.question
 	if m.watchDisconnected {
-		s.errorText = "Disconnected: answer preserved. Use Esc then /reconnect."
+		s.errorText = "Disconnected: answer preserved. Wait for reconnection and try again."
 		return nil
 	}
 	answer := protocol.AnswerQuestion{RequestID: s.request.ID, Cancelled: cancelled}

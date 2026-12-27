@@ -249,50 +249,6 @@ func TestMaximumEscapedInputRemainsRecoverable(t *testing.T) {
 	}
 }
 
-// TestApplyPlanTextLimitIsRecoverable keeps the separate 16 MiB patch-file
-// admission bound, but verifies that a textual /apply plan is still subject
-// to SubmitInput's 1 MiB protocol bound when it is converted to a user turn.
-func TestApplyPlanTextLimitIsRecoverable(t *testing.T) {
-	provider := &formalCompletionProvider{}
-	a := newJournalRuntimeAgent(t, provider)
-	planPath := filepath.Join(a.services.cfg.Workspace, "large-plan.txt")
-	if err := os.WriteFile(planPath, []byte(strings.Repeat("plan ", 2<<20/len("plan "))), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	command := protocol.Command{ID: "bug-large-apply", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandApply,
-		Apply: &protocol.ApplyCommand{Path: planPath}}
-	receipt, err := a.Submit(context.Background(), command)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if receipt.Rejected() {
-		t.Fatalf("large textual apply was rejected before its operation boundary: %+v", receipt)
-	}
-	deadline := time.NewTimer(10 * time.Second)
-	defer deadline.Stop()
-	for {
-		view, snapshotErr := a.Snapshot(context.Background())
-		if snapshotErr != nil {
-			t.Fatal(snapshotErr)
-		}
-		if !view.Busy {
-			break
-		}
-		select {
-		case <-deadline.C:
-			t.Fatal("large textual apply operation did not settle")
-		case <-time.After(time.Millisecond):
-		}
-	}
-	if err := a.persistenceFailure(); err != nil {
-		t.Fatalf("recoverable textual apply rejection poisoned persistence: %v", err)
-	}
-	formalCompletionTurn(t, a, "bug-large-apply-retry", "valid submit after large apply")
-	if provider.requestsCount() != 1 {
-		t.Fatalf("provider calls after large apply=%d, want valid retry only", provider.requestsCount())
-	}
-}
-
 func TestIdempotencyIndexesRetainDigestsNotPayloads(t *testing.T) {
 	a := newJournalRuntimeAgent(t, &formalCompletionProvider{})
 	command := protocol.Command{ID: "bug-digest-command", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandInterrupt}

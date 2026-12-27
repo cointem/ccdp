@@ -29,15 +29,21 @@ func (*GetGoalTool) Name() string    { return "GetGoal" }
 func (*UpdateGoalTool) Name() string { return "UpdateGoal" }
 
 func (*CreateGoalTool) Description() string {
-	return `Create a persistent goal and keep working until it is complete, paused, blocked or limited. Use only when the user or governing instructions explicitly request a persistent goal; do not infer one from an ordinary task. Supply token_budget only when a token budget was explicitly requested. An unfinished goal cannot be replaced. This does not grant any additional permissions.`
+	return `Create a persistent goal only when explicitly requested by the user or system instructions; do not infer goals from ordinary tasks. Set token_budget only when an explicit token budget is requested. Fails if an unfinished goal exists; use UpdateGoal only for status changes. This does not grant any additional permissions.`
 }
 
 func (*GetGoalTool) Description() string {
-	return `Read the current session's goal, status, stop reason and accumulated usage. A missing goal is returned as null. This does not start or resume work.`
+	return `Get the current session's goal, including status, budgets, token and elapsed-time usage, and remaining token budget. A missing goal is returned as null. This does not start or resume work.`
 }
 
 func (*UpdateGoalTool) Description() string {
-	return `Update the current goal's status. Mark complete only after all requested work is finished; give concrete validation or delivery evidence in reason. Mark blocked only after verifying that no useful work can proceed without user input or an external change; explain the blocker and the required change. A long or difficult task is not a blocker. Mark paused only at the user's explicit request. This cannot edit the objective, increase a budget or resume work. After pausing or blocking, report the reason and stop goal work.`
+	return `Update the existing goal's status.
+Set status to "paused" only at the user's explicit request to pause this goal, never on your own initiative. Report the returned status and stop goal work.
+Set status to "complete" only after all requested work is finished and verified against current authoritative evidence; give concrete validation or delivery evidence in reason. When marking a budgeted goal achieved, report the final token usage from the tool result to the user.
+Set status to "blocked" only when the same blocking condition has repeated for at least three consecutive goal turns (counting the original turn and automatic continuations) and no meaningful progress can proceed without user input or an external change. If a previously blocked goal is resumed, start a fresh 3-turn blocked audit. Once the blocked threshold is satisfied, set status to "blocked" rather than looping indefinitely.
+Do not use "blocked" merely because the work is hard, slow, uncertain, incomplete, or would benefit from clarification.
+Do not mark a goal complete merely because its budget is nearly exhausted or because you are stopping work.
+You cannot use this tool to edit the objective, increase a budget, or resume work.`
 }
 
 func (*CreateGoalTool) Parameters() map[string]any {
@@ -154,6 +160,21 @@ func goalResult(goal *protocol.Goal, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(goal)
+	if goal == nil {
+		return "null", nil
+	}
+	type goalToolResponse struct {
+		*protocol.Goal
+		RemainingTokens *int64 `json:"remaining_tokens,omitempty"`
+	}
+	resp := goalToolResponse{Goal: goal}
+	if goal.TokenBudget > 0 {
+		rem := goal.TokenBudget - goal.TokensUsed
+		if rem < 0 {
+			rem = 0
+		}
+		resp.RemainingTokens = &rem
+	}
+	data, err := json.Marshal(resp)
 	return string(data), err
 }

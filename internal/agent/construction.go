@@ -92,7 +92,7 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 	if err != nil {
 		return nil, err
 	}
-	// A restored session's memory switch must survive later reload/cd
+	// A restored session's memory switch must survive later reload
 	// candidates, which are rebuilt from the launch baseline.
 	baseCfg.EnableProjectMemory = effectiveCfg.EnableProjectMemory
 	baseCfg.MemoryReadOnly, baseCfg.MemoryHistory = effectiveCfg.MemoryReadOnly, effectiveCfg.MemoryHistory

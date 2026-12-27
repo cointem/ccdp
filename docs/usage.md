@@ -16,13 +16,12 @@
 | `/mode` | 选择 `auto` 或 `manual` 审批模式 |
 | `/context`、`/compact` | 查看上下文占用、立即压缩 |
 | `/resume`、`/fork [n]` | 恢复会话、从历史消息分支 |
-| `/rewind [n]`、`/checkpoint` | 回退对话历史、创建或恢复文件检查点 |
-| `/review`、`/diff`、`/git` | 审查改动、查看差异和 Git 状态 |
-| `/agents`、`/agent <id>`、`/pending` | 查看子任务、定向控制、处理审批与提问 |
+| `/rewind` | 回退对话历史、创建或恢复文件检查点 |
+| `/review`、`/diff` | 审查改动、查看工作区差异 |
+| `/agents`、`/agent <id>`、`/pending` | 查看子任务、定向控制（含 `parent`/`root`/`stop-tree`）、处理审批与提问 |
 | `/goal <目标>`、`/tasks` | 持续执行目标、查看工作清单 |
-| `/stop-tree` | 停止整棵任务树 |
 | `/transcript`、`/export [path]` | 阅读完整消息和工具输出、导出 Markdown |
-| `/sandbox`、`/permissions`、`/trust` | 查看沙箱、管理权限、授权项目配置 |
+| `/sandbox`、`/permissions`、`/trust` | 查看或调整沙箱目录、管理权限、授权项目配置 |
 
 运行中按 `Enter` 补充当前任务，按 `Tab` 将消息排到下一轮；命令或文件补全菜单打开时，`Tab` 优先补全。提问面板中按 `Esc` 取消整组提问，Agent 收到取消结果后可继续执行。按 `Ctrl+C` 中断整轮任务。子任务审批会先提示，通过 `/pending` 或 `/agents` 进入处理。
 
@@ -177,7 +176,7 @@ Exa 额度用尽或限流时，工具会返回相应错误。已有来源网址�
 | `auto` | 已授权环境内的文件修改、构建、测试、Shell 和进程输入直接执行；新增访问范围或未知工具等例外才请求决定 |
 | `manual` | 文件修改、非只读命令等需要审批 |
 
-需要先规划时，直接在消息中要求先给方案即可。`always_deny` 优先于 `always_allow`；两种模式都遵守明确拒绝、只读子任务和沙箱边界。`Process.read`、`Process.wait`、`Process.stop` 只操作当前会话的已有句柄，无需新审批。`/git` 提供隔离执行的只读查询。
+需要先规划时，直接在消息中要求先给方案即可。`always_deny` 优先于 `always_allow`；两种模式都遵守明确拒绝、只读子任务和沙箱边界。`Process.read`、`Process.wait`、`Process.stop` 只操作当前会话的已有句柄，无需新审批。`/diff` 提供隔离执行的只读差异查询。
 
 同一命令及其后代进程可以相互发送信号，支持 `kill`、`kill(pid, 0)`、`timeout` 和测试框架回收自己启动的 daemon。跨命令管理后台服务时，用 `Bash(background=true)` 运行服务的前台模式，通过返回的句柄调用 `Process.stop`；任意宿主进程不在这个授权范围内。
 
@@ -185,7 +184,7 @@ Exa 额度用尽或限流时，工具会返回相应错误。已有来源网址�
 
 外网访问与本机开发 TCP/UDP 通信始终开启。若使用本机 HTTP 代理，在用户配置中设置 `network_proxy`（例如 `http://127.0.0.1:7897`）或 `CCDP_NETWORK_PROXY`。
 
-工作区、额外可写目录、当前会话临时目录和项目缓存内默认允许 Unix stream/datagram socket 的监听和连接，不依赖外网开关。只读、禁读、受保护目录和其他会话仍不可通过 socket 访问。临时 IPC 使用 `$TMPDIR` 或 `$XDG_RUNTIME_DIR`，二者指向短路径的私有目录，避免 macOS Unix socket 路径长度限制；直接写公共 `/tmp` 不在默认授权内。用 `/add-dir <dir>` 增加读写及目录内 Unix socket 权限，`/add-dir --read-only <dir>` 指定只读目录，`/sandbox` 查看环境状态。
+工作区、额外可写目录、当前会话临时目录和项目缓存内默认允许 Unix stream/datagram socket 的监听和连接，不依赖外网开关。只读、禁读、受保护目录和其他会话仍不可通过 socket 访问。临时 IPC 使用 `$TMPDIR` 或 `$XDG_RUNTIME_DIR`，二者指向短路径的私有目录，避免 macOS Unix socket 路径长度限制；直接写公共 `/tmp` 不在默认授权内。用 `/sandbox add <dir>` 增加读写及目录内 Unix socket 权限，`/sandbox add --read-only <dir>` 指定只读目录，`/sandbox deny <dir>` 屏蔽目录，`/sandbox` 查看环境状态。
 
 开发进程可以创建自己的伪终端，Python `multiprocessing` 的随机命名信号量可用；匿名 socket、文件锁和文件映射共享内存也可正常使用。macOS 的 setuid `/bin/ps` 在 Seatbelt 下仍无法执行，可用已有 `Process` 句柄管理命令，或用 `lsof` 检查文件和端口。
 
@@ -283,7 +282,7 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 | Hooks | 配置文件的 `hooks`；支持工具调用、输入、压缩和会话生命周期事件 |
 | 自定义 shell 工具 | 配置文件的 `tools`；JSON 参数从 stdin 输入，stdout 返回结果 |
 
-项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp`、`/hooks` 查看已加载扩展，`/providers` 查看注册的模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
+项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp`、`/hooks` 查看已加载扩展，`/config` 查看生效配置与已注册模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
 
 <details>
 <summary>MCP 和 Hooks 配置示例</summary>

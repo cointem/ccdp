@@ -145,7 +145,7 @@ func (m *Model) agentPicker() tea.Cmd {
 		}
 		options = append(options, SelectorOption{ID: string(row.SessionID), Label: fmt.Sprintf("%s · %s · %s%s\n    %s", childDisplayName(row), kind, row.Run.Status, mark, row.SessionID)})
 	}
-	return m.startSelectorAt("Agents · select to view, Esc returns", options, selected, true, selectorAction{Kind: selectorAgent})
+	return m.startSelectorAt("子 Agent 目录", options, selected, true, selectorAction{Kind: selectorAgent})
 }
 
 func childDisplayName(row protocol.ChildSession) string {
@@ -494,7 +494,22 @@ func (m *Model) runAgentCommand(args []string) tea.Cmd {
 		return m.loadAgentCatalog(true)
 	}
 	if len(args) == 1 {
-		return m.openAgentView(args[0])
+		switch strings.ToLower(args[0]) {
+		case "parent":
+			return m.openAgentView(m.parentAgentID())
+		case "root":
+			return m.openAgentView("root")
+		case "stop-tree":
+			directory, id, commandID := m.routing.directory, protocol.SessionID(m.routing.rootID), nextUICommandID()
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				run, err := directory.Control(ctx, protocol.AgentControl{ID: commandID, SessionID: id, Action: "stop_tree"})
+				return agentControlMsg{id: id, run: run, err: err}
+			}
+		default:
+			return m.openAgentView(args[0])
+		}
 	}
 	// /agent <id> send|followup|interrupt|cancel|continue <text>
 	id, action := protocol.SessionID(args[0]), args[1]

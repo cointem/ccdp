@@ -581,51 +581,6 @@ func TestMemorySessionReopenPreservesCheckpointAndPreparedRestore(t *testing.T) 
 	}
 }
 
-func TestMemorySessionReopenPreservesPreparedDelivery(t *testing.T) {
-	cfg := isolatedTestConfig(t, "memory-delivery")
-	root := cfg.Workspace
-	git(t, root, "init", "-q")
-	git(t, root, "config", "user.name", "Test")
-	git(t, root, "config", "user.email", "test@example.invalid")
-	git(t, root, "config", "commit.gpgsign", "false")
-	path := filepath.Join(root, "chosen.txt")
-	if err := os.WriteFile(path, []byte("base\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	git(t, root, "add", ".")
-	git(t, root, "commit", "-qm", "base")
-	if err := os.WriteFile(path, []byte("selected change\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(a.Close)
-	out, err := runCoding(t, a, protocol.WorkflowCommand{
-		Kind: protocol.WorkflowCommitPushPR, Action: "prepare",
-		Message: "selected", Mode: "commit", Paths: []string{"chosen.txt"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	planID := deliveryID(t, out)
-	reopened, err := a.OpenSession(a.SessionID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(reopened.Close)
-	if err := a.CloseContext(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := runCoding(t, reopened, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: planID}); err != nil {
-		t.Fatalf("apply: %v (%s)", err, out)
-	}
-	if got := git(t, root, "show", "HEAD:chosen.txt"); got != "selected change\n" {
-		t.Fatalf("committed content=%q", got)
-	}
-}
-
 func TestMemorySessionSwitchPreservesChildHistoryArtifactsAndContinuation(t *testing.T) {
 	provider := &fakeLLM{script: []string{
 		"tool:OutputFixture|",

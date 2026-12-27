@@ -118,8 +118,8 @@ func (a *Agent) SessionDir() string {
 }
 
 // currentSandbox returns the sandbox in use. The pointer is swapped by
-// SetWorkspace (UI goroutine), so tools and turn goroutines must not read the
-// field directly.
+// settings updates, so tools and turn goroutines must not read the field
+// directly.
 func (a *Agent) currentSandbox() *sandbox.Sandbox {
 	a.mu.Lock()
 	defer a.mu.Unlock()

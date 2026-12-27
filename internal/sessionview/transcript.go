@@ -423,13 +423,19 @@ func (t *Transcript) applyAssistantCommitted(b []byte) {
 	}
 	if text.Len() > 0 && !segmented {
 		kind := e.Message.Role
+		display := text.String()
 		switch {
 		case e.Message.InternalSource == protocol.CollaborationSource:
 			kind = "collaboration"
+		case e.Message.InternalSource == "goal":
+			kind = "system"
+			if strings.HasPrefix(strings.TrimSpace(display), "Internal goal continuation.") {
+				display = "◎ 目标自动推进"
+			}
 		case e.Message.InternalSource != "":
 			kind = "system"
 		}
-		t.put(protocol.TranscriptItem{ID: e.Message.MessageID, PreviousID: previousID, Kind: kind, TurnID: protocol.TurnID(e.TurnID), Text: text.String(), Status: "completed"})
+		t.put(protocol.TranscriptItem{ID: e.Message.MessageID, PreviousID: previousID, Kind: kind, TurnID: protocol.TurnID(e.TurnID), Text: display, Status: "completed"})
 	}
 	if e.Message.Role == "assistant" {
 		t.previewIDs = nil

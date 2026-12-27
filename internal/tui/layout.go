@@ -106,6 +106,7 @@ func (m *Model) composeChrome() frameChrome {
 	base.histSearch = nil
 	base.showContextDetail = false
 	base.cmdSug = nil
+	base.cmdArgHint = ""
 	base.fileMention = nil
 	base.tasksVisible = false
 	c := frameChrome{header: m.headerPresentation(), surface: m.bottomSurface(), input: base.renderInput(), footer: base.renderFooter()}
@@ -133,7 +134,11 @@ func (m *Model) composeChrome() frameChrome {
 			}
 			row += strings.Repeat(" ", max(0, pad)) + toast
 		}
-		c.input = "\n" + row + "\n" + c.input
+		lane := row
+		if goalRow := base.renderGoalBanner(m.width); goalRow != "" {
+			lane = goalRow + "\n" + row
+		}
+		c.input = "\n" + lane + "\n" + c.input
 		if pending := m.renderPendingInputs(); pending != "" {
 			c.input = pending + "\n" + c.input
 		}
@@ -210,10 +215,6 @@ func (m *Model) headerPresentation() string {
 			return styleRunning.Render(summary)
 		}
 		return ""
-	}
-	header := m.renderHeader()
-	if header != "" {
-		return header
 	}
 	// Compact header for the managed terminal frame:
 	// ccdp │ ● main                                    ~/project/ccdp
@@ -346,7 +347,9 @@ func (m *Model) syncViewportHeight() {
 			if len(m.cmdSug) > n {
 				n++
 			}
-			h -= n + 3
+			h -= n + 2
+		} else if m.cmdArgHint != "" {
+			h -= 2
 		}
 		if m.picker != nil && m.picker.inline {
 			h -= m.pickerVisibleRows() + 3

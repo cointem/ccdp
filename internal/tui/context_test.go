@@ -10,7 +10,6 @@ import (
 	"ccdp/internal/protocol"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 )
 
 // /context reports only authoritative numbers: the live context estimate, the
@@ -269,86 +268,6 @@ func TestFooterClickTogglesAndSwitchesPanels(t *testing.T) {
 	}
 }
 
-func newContextStatusModel(t *testing.T, used, window int) *Model {
-	t.Helper()
-	m := NewWithClient(nil, "", false)
-	t.Cleanup(m.watchCancel)
-	m.width = 80
-	m.height = 24
-	m.statusItems = []string{"context"}
-	m.hasSnapshot = true
-	m.snapshot = protocol.SessionView{
-		Settings:          protocol.SettingsSnapshot{ContextWindow: window},
-		ContextUsedTokens: used,
-	}
-	return &m
-}
-
-func TestContextStatusShowsUsedAndCapacity(t *testing.T) {
-	tests := []struct {
-		name       string
-		used       int
-		window     int
-		want       string
-		wantHidden bool
-	}{
-		{name: "normal", used: 12345, window: 200000, want: "12.3k/200k"},
-		{name: "zero", used: 0, window: 200000, want: "0/200k"},
-		{name: "under one percent", used: 999, window: 200000, want: "999/200k"},
-		{name: "negative used clamps", used: -20, window: 200000, want: "0/200k"},
-		{name: "over capacity", used: 250000, window: 200000, want: "250k/200k"},
-		{name: "zero capacity", used: 12345, window: 0, wantHidden: true},
-		{name: "negative capacity", used: 12345, window: -1, wantHidden: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := sanitizeANSI(newContextStatusModel(t, tt.used, tt.window).renderHeader())
-			if tt.wantHidden {
-				if strings.TrimSpace(got) != "" {
-					t.Fatalf("header=%q, want context hidden", got)
-				}
-				return
-			}
-			if !strings.Contains(got, tt.want) {
-				t.Fatalf("header=%q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestContextStatusPrefersSnapshotOverUsage(t *testing.T) {
-	m := newContextStatusModel(t, 42, 100000)
-	m.usage = protocol.UsageSnapshot{InputTokens: 190000, OutputTokens: 9000}
-	got := sanitizeANSI(m.renderHeader())
-	if !strings.Contains(got, "42/100k") {
-		t.Fatalf("header=%q, want snapshot context estimate", got)
-	}
-	if strings.Contains(got, "ctx:199k") {
-		t.Fatalf("header=%q used cumulative usage instead of snapshot", got)
-	}
-}
-
-func TestContextStatusWarnsAtEightyPercent(t *testing.T) {
-	original := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.ANSI256)
-	t.Cleanup(func() { lipgloss.SetColorProfile(original) })
-
-	m := newContextStatusModel(t, 160000, 200000)
-	want := fitLines(styleHeader.Render(styleContextWarn.Render("160k/200k")), m.width)
-	if got := m.renderHeader(); got != want {
-		t.Fatalf("warning header=%q, want styled warning=%q", got, want)
-	}
-}
-
-func TestContextStatusFitsNarrowHeader(t *testing.T) {
-	m := newContextStatusModel(t, 12345, 200000)
-	m.width = 12
-	got := m.renderHeader()
-	if width := lipgloss.Width(got); width > m.width {
-		t.Fatalf("header width=%d, want <=%d: %q", width, m.width, got)
-	}
-}
-
 func TestFormatContextTokens(t *testing.T) {
 	for _, tt := range []struct {
 		value int
@@ -421,14 +340,55 @@ func TestGoalQueryAndStatus(t *testing.T) {
 	if len(rec.submits) != 1 || rec.submits[0].Query == nil || rec.submits[0].Query.Kind != protocol.QueryGoal {
 		t.Fatalf("commands=%+v", rec.submits)
 	}
+	m.snapshot.Tasks = sampleTasks()
 	m.handleProtocolEvent(protocol.EventView{Kind: protocol.EventGoalChanged, Goal: &protocol.Goal{Objective: "ship", Status: protocol.GoalActive, TokenBudget: 500, TokensUsed: 120}})
-	status := sanitizeANSI(m.renderStatus())
-	if !strings.Contains(status, "goal active") || !strings.Contains(status, "120/500") {
-		t.Fatal(status)
+	banner := sanitizeANSI(m.renderGoalBanner(m.width))
+	if !strings.Contains(banner, "◎ 目标: ship") || !strings.Contains(banner, "✓1/3") || !strings.Contains(banner, "120/500 tokens") {
+		t.Fatalf("unexpected active goal banner: %q", banner)
+	}
+	// Live activity lane stays dedicated to execution status instead of being crowded by goal text.
+	if strings.Contains(sanitizeANSI(m.renderStatus()), "120/500") {
+		t.Fatalf("goal banner should not be duplicated inside renderStatus: %q", sanitizeANSI(m.renderStatus()))
+	}
+	// Blocked goal shows concise recovery hints instead of duplicating raw LLM errors.
+	m.handleProtocolEvent(protocol.EventView{Kind: protocol.EventGoalChanged, Goal: &protocol.Goal{Objective: "ship", Status: protocol.GoalBlocked, Reason: "LLM error: 403 forbidden..."}})
+	blocked := sanitizeANSI(m.renderGoalBanner(m.width))
+	if !strings.Contains(blocked, "目标受阻") || strings.Contains(blocked, "403 forbidden") {
+		t.Fatalf("unexpected blocked goal banner: %q", blocked)
+	}
+	// Complete or cleared goal does not remain pinned above the composer.
+	m.handleProtocolEvent(protocol.EventView{Kind: protocol.EventGoalChanged, Goal: &protocol.Goal{Objective: "ship", Status: protocol.GoalComplete, Reason: "all green"}})
+	if got := m.renderGoalBanner(m.width); got != "" {
+		t.Fatalf("completed goal should not pin banner: %q", got)
 	}
 	m.handleProtocolEvent(protocol.EventView{Kind: protocol.EventGoalChanged})
-	if strings.Contains(m.renderStatus(), "goal active") {
-		t.Fatal("cleared goal still visible")
+	if got := m.renderGoalBanner(m.width); got != "" {
+		t.Fatalf("cleared goal still visible: %q", got)
+	}
+}
+
+func TestGoalStartReceiptKeepsLiveActivitySpinning(t *testing.T) {
+	m := NewWithClient(nil, "/workspace", false)
+	t.Cleanup(m.watchCancel)
+	m.width = 100
+	rec := &recordingClient{}
+	m.client = rec
+
+	_, cmd := m.runGoalCommand("fix all unit tests")
+	if cmd == nil {
+		t.Fatal("expected goal command submission")
+	}
+	msg := cmd()
+	receipt, ok := msg.(commandReceiptMsg)
+	if !ok {
+		t.Fatalf("expected commandReceiptMsg, got %T", msg)
+	}
+	m.applyReceipt(receipt.receipt, receipt.purpose)
+	if !m.activity.Active() || m.activity.Phase != ActivityPreparing {
+		t.Fatalf("goal start receipt should keep activity active in preparing phase, got %+v", m.activity)
+	}
+	if !m.animateWork() {
+		t.Fatal("goal start should keep work animation active while waiting for first turn event")
 	}
 }
 

@@ -86,7 +86,7 @@ func TestCodeModeManualAndReload(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.contents), 0600); err != nil {
 			t.Fatal(err)
 		}
-		changeSettingsForTest(t, a, "")
+		reloadSettingsForTest(t, a)
 		if _, ok := a.services.registry.Get("RunCode"); ok != (tc.enabled && codemode.Available) {
 			t.Fatalf("RunCode registered=%v after reload of %s", ok, tc.contents)
 		}

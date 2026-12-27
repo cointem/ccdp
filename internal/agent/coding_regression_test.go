@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"testing"
 
-	"ccdp/internal/config"
-	"ccdp/internal/delivery"
 	"ccdp/internal/fsops"
 	"ccdp/internal/protocol"
 	"ccdp/internal/review"
@@ -72,48 +70,6 @@ func TestMergedWorkspaceRecoveryPreservesActiveAndChangedDirectories(t *testing.
 	}
 }
 
-func TestPartialChildMergeRetainsUnmergedWork(t *testing.T) {
-	f := &fakeLLM{script: []string{"tool:Read|file_path=a.txt", "tool:Write|file_path=a.txt;content=child a", "tool:Read|file_path=b.txt", "tool:Write|file_path=b.txt;content=child b", "text:done"}}
-	a, _ := newTestAgent(t, f)
-	root := a.services.cfg.Workspace
-	git(t, root, "init", "-q")
-	git(t, root, "config", "user.name", "Test")
-	git(t, root, "config", "user.email", "test@example.invalid")
-	for _, name := range []string{"a.txt", "b.txt"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("base"), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, root, "add", ".")
-	git(t, root, "-c", "commit.gpgsign=false", "commit", "-qm", "base")
-	results, err := runTestChildren(a, []childTask{{Description: "edit both files", Role: "worker", WorkspaceMode: "isolated"}}, "partial-merge")
-	if err != nil || len(results) != 1 || results[0].Error != "" {
-		t.Fatal(results, err)
-	}
-	rows, err := a.Sessions().ListChildren(context.Background())
-	if err != nil || len(rows) != 1 {
-		t.Fatal(rows, err)
-	}
-	row := rows[0]
-	t.Cleanup(func() { _ = a.removeChildWorkspace(context.Background(), row.Workspace) })
-	for i, paths := range [][]string{{"a.txt"}, nil} {
-		out, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowMerge, Action: "prepare", ID: string(row.SessionID), Paths: paths})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowMerge, Action: "apply", ID: deliveryID(t, out)}); err != nil {
-			t.Fatal(err)
-		}
-		_, err = os.Stat(row.Workspace)
-		if i == 0 && err != nil {
-			t.Fatal("partial merge retired workspace", err)
-		}
-		if i == 1 && !os.IsNotExist(err) {
-			t.Fatal("full merge retained workspace", err)
-		}
-	}
-}
-
 func TestChildCleanupRejectsUnownedDirectory(t *testing.T) {
 	a, _ := codingFixture(t)
 	dir := t.TempDir()
@@ -145,84 +101,6 @@ func TestChildCleanupRecoversMissingWorktreeDirectory(t *testing.T) {
 	}
 	if listing := git(t, root, "worktree", "list", "--porcelain"); strings.Contains(listing, filepath.Base(dir)) {
 		t.Fatal("orphan registration retained", listing)
-	}
-}
-
-func TestDeliveryIndexLockRecoveryPreservesForeignLocks(t *testing.T) {
-	index := filepath.Join(t.TempDir(), "index")
-	lock, err := delivery.CreateIndexLock(index, "plan")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if lock.Name() != index+".ccdp-plan.lock" {
-		t.Fatalf("delivery lock hid the plan id: %s", lock.Name())
-	}
-	if _, err = lock.WriteString("candidate index"); err != nil {
-		t.Fatal(err)
-	}
-	lock.Close() // simulate the process exiting without cleanup
-	if err = delivery.RecoverIndexLock(index, "plan"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = os.Stat(index + ".lock"); !os.IsNotExist(err) {
-		t.Fatal("owned lock retained", err)
-	}
-	if err = os.WriteFile(index+".lock", []byte("other Git"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err = delivery.RecoverIndexLock(index, "plan"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = delivery.CreateIndexLock(index, "plan"); err == nil {
-		t.Fatal("replaced foreign lock")
-	}
-	b, err := os.ReadFile(index + ".lock")
-	if err != nil || string(b) != "other Git" {
-		t.Fatal("foreign lock changed", err)
-	}
-	for _, id := range []string{"", ".", "..", "../../outside", `..\outside`, "bad\x00id"} {
-		if f, err := delivery.CreateIndexLock(index, id); err == nil {
-			f.Close()
-			t.Fatalf("accepted invalid plan id %q", id)
-		}
-		if err := delivery.RecoverIndexLock(index, id); err == nil {
-			t.Fatalf("accepted invalid recovery plan id %q", id)
-		}
-	}
-}
-
-func TestDeliveryResumeReusesCandidate(t *testing.T) {
-	a, root := codingFixture(t)
-	a.mu.Lock()
-	a.services.cfg.Delivery.Checks = []config.DeliveryCheck{{Name: "retry", Argv: []string{"sh", "-c", "test -f retry-marker || { touch retry-marker; exit 1; }"}}}
-	a.mu.Unlock()
-	if err := os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("changed\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Message: "retry checks", Mode: "commit", Paths: []string{"chosen.txt"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := deliveryID(t, out)
-	_, err = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: id})
-	if err == nil {
-		t.Fatal("expected check failure")
-	}
-	state, err := a.deliveryStatus(id)
-	if err != nil || state.Stage != "checking" || state.Candidate == "" {
-		t.Fatal(state, err)
-	}
-	candidate := state.Candidate
-	t.Cleanup(func() { _ = os.RemoveAll(candidate) })
-	if _, err = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "resume", ID: id}); err != nil {
-		t.Fatal(err)
-	}
-	state, err = a.deliveryStatus(id)
-	if err != nil || state.Candidate != candidate {
-		t.Fatal("candidate changed", state, err)
-	}
-	if _, err = os.Stat(candidate); !os.IsNotExist(err) {
-		t.Fatal("committed candidate retained", err)
 	}
 }
 
@@ -370,30 +248,6 @@ func TestGitStructureInventoryAndReview(t *testing.T) {
 						t.Fatalf("structural patch incomplete: %s (%v)", patch, err)
 					}
 				})
-			}
-		})
-	}
-}
-
-func TestDeliveryFileDirectoryTransitions(t *testing.T) {
-	for _, toDirectory := range []bool{false, true} {
-		t.Run(map[bool]string{false: "directory-to-file", true: "file-to-directory"}[toDirectory], func(t *testing.T) {
-			a, root, _, after := gitStructureFixture(t, toDirectory)
-			out, err := runCoding(t, a, protocol.WorkflowCommand{
-				Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Message: "replace structure", Mode: "commit", Scope: "all",
-			})
-			if err != nil {
-				t.Fatalf("prepare: %v", err)
-			}
-			out, err = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: deliveryID(t, out)})
-			if err != nil {
-				t.Fatalf("apply: %v (%s)", err, out)
-			}
-			if got := git(t, root, "show", "HEAD:"+after); got != "after structure change\n" {
-				t.Fatalf("wrong committed replacement: %q", got)
-			}
-			if got := git(t, root, "status", "--porcelain"); got != "" {
-				t.Fatalf("published index differs from the worktree: %q", got)
 			}
 		})
 	}

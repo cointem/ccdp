@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -111,15 +110,6 @@ func (a *Agent) dispatchCommandForTurn(cmd protocol.Command, owned bool, cancell
 		}
 		receipt, _ := a.publishCommandReceipt(normalized, protocol.ReceiptApplied, "", nil, nil)
 		return receipt
-	case protocol.CommandRemoveMessages:
-		if a.isBusy() {
-			return a.rejectedReceipt(normalized, protocol.ErrorBusy, "cannot remove messages while a turn is running")
-		}
-		if err := a.removeMessagesCommand(normalized); err != nil {
-			return a.rejectedReceipt(normalized, protocol.ErrorInternal, fmt.Sprintf("persist removed messages: %v", err))
-		}
-		receipt, _ := a.publishCommandReceipt(normalized, protocol.ReceiptApplied, "", nil, nil)
-		return receipt
 	case protocol.CommandRewindConversation:
 		if a.isBusy() {
 			return a.rejectedReceipt(normalized, protocol.ErrorBusy, "cannot rewind while a turn is running")
@@ -141,10 +131,6 @@ func (a *Agent) dispatchCommandForTurn(cmd protocol.Command, owned bool, cancell
 		return a.scheduleFork(normalized)
 	case protocol.CommandExternal:
 		return a.applyExternalCommand(normalized)
-	case protocol.CommandApply:
-		return a.applyApplyCommand(normalized)
-	case protocol.CommandCheckpoint:
-		return a.applyCheckpointCommand(normalized)
 	case protocol.CommandExport:
 		return a.applyExportCommand(normalized)
 	case protocol.CommandInit:
@@ -153,8 +139,6 @@ func (a *Agent) dispatchCommandForTurn(cmd protocol.Command, owned bool, cancell
 		return a.applyWorkflowCommand(normalized)
 	case protocol.CommandQuery:
 		return a.applyQueryCommand(normalized)
-	case protocol.CommandSetWorkspace:
-		return a.applySetWorkspaceCommand(normalized)
 	case protocol.CommandReloadSettings:
 		return a.applyReloadSettingsCommand(normalized)
 	case protocol.CommandTrustProject:
@@ -183,30 +167,6 @@ func (a *Agent) clearHistoryCommand(cmd protocol.Command) error {
 	a.mu.Unlock()
 	a.emit(protocol.EventView{Kind: protocol.EventStateChanged})
 	a.emitStatus("history cleared")
-	a.publishState()
-	return nil
-}
-
-func (a *Agent) removeMessagesCommand(cmd protocol.Command) error {
-	n := cmd.Remove.Count
-	a.mu.Lock()
-	candidate := messages.Clone(a.historyLocked())
-	if n > 0 && len(a.historyLocked()) > 0 {
-		if n > len(candidate) {
-			n = len(candidate)
-		}
-		candidate = sanitizeToolPairs(candidate[:len(candidate)-n])
-	}
-	a.mu.Unlock()
-	if err := a.persistHistoryCommand(candidate, cmd); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.conversation.recoveryHistory = nil
-	a.turnMemory.tokenBaseline.promptTokens = 0
-	a.turnMemory.tokenBaseline.historyLen = 0
-	a.mu.Unlock()
-	a.emit(protocol.EventView{Kind: protocol.EventStateChanged, Text: fmt.Sprintf("removed last %d message(s)", n)})
 	a.publishState()
 	return nil
 }
@@ -248,29 +208,6 @@ func (a *Agent) applyQueryCommand(cmd protocol.Command) protocol.Receipt {
 		}
 		return report.Text, nil
 	}, operationConcurrent)
-}
-
-func (a *Agent) applySetWorkspaceCommand(cmd protocol.Command) protocol.Receipt {
-	if cmd.Workspace == nil {
-		return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, "workspace payload is required")
-	}
-	return a.scheduleCommandOperation(cmd, "cd", func(ctx context.Context) (string, error) {
-		a.mu.Lock()
-		path := cmd.Workspace.Path
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(a.services.cfg.Workspace, path)
-		}
-		a.mu.Unlock()
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return "", err
-		}
-		if err := a.setWorkspaceContext(ctx, abs); err != nil {
-			return "", err
-		}
-		a.emitStatus("workspace → %s", abs)
-		return "workspace → " + abs, nil
-	})
 }
 
 func (a *Agent) applyReloadSettingsCommand(cmd protocol.Command) protocol.Receipt {

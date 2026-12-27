@@ -1,13 +1,11 @@
 package tui
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"ccdp/internal/agent"
 	"ccdp/internal/config"
@@ -61,42 +59,11 @@ func TestFrontendWorkspaceProjection(t *testing.T) {
 	}
 	defer a.Close()
 	m := NewWithResume(a, false)
-	target := t.TempDir()
-	_, cmd := m.runCommand("/cd " + target)
-	msg := cmd().(commandReceiptMsg)
-	if msg.receipt.Rejected() {
-		t.Fatal(msg.receipt.Error)
+	if got := a.WorkspaceLabel(); got != cfg.Workspace {
+		t.Fatalf("runtime %s want %s", got, cfg.Workspace)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*3)
-	defer cancel()
-	for {
-		op, e := a.ReadOperation(ctx, msg.receipt.CommandID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if op.Complete {
-			if op.Status != "success" {
-				t.Fatal(op.Error)
-			}
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(time.Millisecond * 5):
-		}
-	}
-	snap, err := a.Snapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.applySnapshot(snap)
-	m.applyReceipt(protocol.Receipt{CommandID: msg.receipt.CommandID, Status: protocol.ReceiptApplied}, "")
-	if got := a.WorkspaceLabel(); got != target {
-		t.Fatalf("runtime %s want %s", got, target)
-	}
-	if m.workspace != target {
-		t.Fatalf("runtime workspace=%s but TUI workspace=%s", target, m.workspace)
+	if m.workspace != cfg.Workspace {
+		t.Fatalf("runtime workspace=%s but TUI workspace=%s", cfg.Workspace, m.workspace)
 	}
 }
 func TestFrontendCollaborationEscapes(t *testing.T) {

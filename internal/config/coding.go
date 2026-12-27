@@ -1,45 +1,6 @@
 package config
 
-import (
-	"fmt"
-	"strings"
-)
-
-type DeliveryCheck struct {
-	Name           string   `json:"name"`
-	Argv           []string `json:"argv"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
-	Optional       bool     `json:"optional,omitempty"`
-}
-type DeliveryConfig struct {
-	Checks []DeliveryCheck `json:"checks,omitempty"`
-	Remote string          `json:"remote,omitempty"`
-	Base   string          `json:"base,omitempty"`
-}
-
-func (c DeliveryConfig) Clone() DeliveryConfig {
-	c.Checks = append([]DeliveryCheck(nil), c.Checks...)
-	for i := range c.Checks {
-		c.Checks[i].Argv = append([]string(nil), c.Checks[i].Argv...)
-	}
-	return c
-}
-func (c DeliveryConfig) Validate() error {
-	if strings.HasPrefix(c.Remote, "-") || strings.HasPrefix(c.Base, "-") || strings.ContainsAny(c.Remote+c.Base, "\x00\n\r") {
-		return fmt.Errorf("invalid delivery remote or base")
-	}
-	seen := map[string]bool{}
-	for _, v := range c.Checks {
-		if seen[v.Name] {
-			return fmt.Errorf("duplicate delivery check %q", v.Name)
-		}
-		seen[v.Name] = true
-		if v.Name == "" || len(v.Argv) == 0 || v.Argv[0] == "" || v.TimeoutSeconds < 0 {
-			return fmt.Errorf("invalid delivery check %q", v.Name)
-		}
-	}
-	return nil
-}
+import "fmt"
 
 // Zero values select conservative defaults; overrides remain explicit.
 type ReviewConfig struct {

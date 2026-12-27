@@ -134,7 +134,7 @@ func (a *Agent) handleOwnerControl(message ownerControl, preparing bool) {
 		a.drainRejectedCommands()
 		a.dispatchOwned(message.request)
 	case quiescenceRequested:
-		scope, err := a.beginSandboxQuiescence(message.ctx, message.closeMCP, message.allowPending)
+		scope, err := a.beginSandboxQuiescence(message.ctx, message.closeMCP)
 		replyOwned(a, message.result, quiescenceResult{scope, err})
 	case quiescenceAborted:
 		a.abortQuiescenceOwned(message.revision)
@@ -311,10 +311,9 @@ func (a *Agent) finishCloseOwned(err error) {
 }
 
 type quiescenceRequested struct {
-	ctx          context.Context
-	closeMCP     bool
-	allowPending bool
-	result       chan quiescenceResult
+	ctx      context.Context
+	closeMCP bool
+	result   chan quiescenceResult
 }
 type quiescenceResult struct {
 	scope *sandboxQuiescence
@@ -330,10 +329,8 @@ type quiescenceAborted struct {
 
 func (quiescenceAborted) ownerControlMessage() {}
 
-func (a *Agent) requestQuiescence(ctx context.Context, closeMCP bool, allowPending ...bool) (*sandboxQuiescence, error) {
-	allow := len(allowPending) > 0 && allowPending[0]
-
-	r := quiescenceRequested{ctx: ctx, closeMCP: closeMCP, allowPending: allow, result: make(chan quiescenceResult, 1)}
+func (a *Agent) requestQuiescence(ctx context.Context, closeMCP bool) (*sandboxQuiescence, error) {
+	r := quiescenceRequested{ctx: ctx, closeMCP: closeMCP, result: make(chan quiescenceResult, 1)}
 	a.ensureRun()
 	select {
 	case a.owner.control <- r:

@@ -17,7 +17,7 @@ import (
 
 func isCodingCommand(s string) bool {
 	switch s {
-	case "review", "deliver", "rewind", "merge", "index":
+	case "review", "rewind":
 		return true
 	}
 	return false

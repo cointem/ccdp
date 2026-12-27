@@ -33,7 +33,7 @@ func (a *Agent) scheduleOperation(cmd protocol.Command, name string, operation c
 	a.mu.Lock()
 	revoking := a.capabilities.capabilityRevoking
 	if (requireIdle && (a.turn.busy || a.lifecycle.settling)) || a.lifecycle.closing || a.lifecycle.closed ||
-		revoking && !strings.HasPrefix(name, "query:") && name != "save" && name != "compact" && cmd.Type != protocol.CommandSetWorkspace {
+		revoking && !strings.HasPrefix(name, "query:") && name != "save" && name != "compact" {
 		a.mu.Unlock()
 		if revoking {
 			return a.rejectedReceipt(cmd, protocol.ErrorBusy, "sandbox capability revocation is in progress")

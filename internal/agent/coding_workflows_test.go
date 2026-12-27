@@ -92,106 +92,30 @@ func deliveryID(t *testing.T, out string) string {
 	return v.ID
 }
 
-func TestDeliveryPreservesUnrelatedStagedAndUnstagedChanges(t *testing.T) {
+func TestRewindCreateCapturesFullSnapshot(t *testing.T) {
 	a, root := codingFixture(t)
-	for _, p := range []string{"chosen.txt", "staged.txt", "unstaged.txt"} {
-		if e := os.WriteFile(filepath.Join(root, p), []byte(p+" changed\n"), 0644); e != nil {
-			t.Fatal(e)
-		}
+	path := filepath.Join(root, "chosen.txt")
+	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowRestore, Action: "create", Message: "before manual edit"})
+	if e != nil || !strings.Contains(out, "created") {
+		t.Fatalf("rewind create failed: %q %v", out, e)
 	}
-	git(t, root, "add", "staged.txt")
-	old := git(t, root, "rev-parse", "HEAD")
-	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Message: "selected", Mode: "commit", Paths: []string{"chosen.txt"}})
+	points, e := a.recoveryPoints()
+	if e != nil || len(points) != 1 || points[0].Before == "" {
+		t.Fatalf("recovery points = %+v, err=%v", points, e)
+	}
+	if e := os.WriteFile(path, []byte("changed outside tools\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	planOut, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowRestore, Action: "prepare", ID: points[0].ID, Mode: "code", Scope: "snapshot"})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if got := git(t, root, "rev-parse", "HEAD"); got != old {
-		t.Fatal("prepare committed")
-	}
-	id := deliveryID(t, out)
-	out, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: id})
-	if e != nil {
-		t.Fatalf("apply: %v (%s)", e, out)
-	}
-	if got := git(t, root, "show", "--format=", "--name-only", "HEAD"); strings.TrimSpace(got) != "chosen.txt" {
-		t.Fatalf("unexpected commit: %q", got)
-	}
-	if got := git(t, root, "diff", "--cached", "--name-only"); strings.TrimSpace(got) != "staged.txt" {
-		t.Fatalf("lost staged intent: %q", got)
-	}
-	if got := git(t, root, "diff", "--name-only"); strings.TrimSpace(got) != "unstaged.txt" {
-		t.Fatalf("lost unstaged intent: %q", got)
-	}
-	head := git(t, root, "rev-parse", "HEAD")
-	if _, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "resume", ID: id}); e != nil {
+	if _, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowRestore, Action: "apply", ID: deliveryID(t, planOut)}); e != nil {
 		t.Fatal(e)
 	}
-	if git(t, root, "rev-parse", "HEAD") != head {
-		t.Fatal("retry made duplicate commit")
-	}
-}
-
-func TestDeliveryRejectsStaleSelectionAndFailedChecks(t *testing.T) {
-	for _, which := range []string{"stale", "check"} {
-		t.Run(which, func(t *testing.T) {
-			a, root := codingFixture(t)
-			_ = os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("chosen\n"), 0644)
-			if which == "check" {
-				a.mu.Lock()
-				a.services.cfg.Delivery.Checks = []config.DeliveryCheck{{Name: "required", Argv: []string{"/bin/sh", "-c", "exit 17"}}}
-				a.mu.Unlock()
-			}
-			before := git(t, root, "rev-parse", "HEAD")
-			indexBefore, e := os.ReadFile(filepath.Join(root, ".git", "index"))
-			if e != nil {
-				t.Fatal(e)
-			}
-			out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Message: "selected", Mode: "commit", Paths: []string{"chosen.txt"}})
-			if e != nil {
-				t.Fatal(e)
-			}
-			if which == "stale" {
-				_ = os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("user edit after preview\n"), 0644)
-			}
-			_, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: deliveryID(t, out)})
-			if e == nil {
-				t.Fatal("expected failure")
-			}
-			if git(t, root, "rev-parse", "HEAD") != before {
-				t.Fatal("failed operation committed")
-			}
-			indexAfter, _ := os.ReadFile(filepath.Join(root, ".git", "index"))
-			if string(indexBefore) != string(indexAfter) {
-				t.Fatal("failed operation changed index")
-			}
-		})
-	}
-}
-
-func TestDeliveryInterruptStopsBeforeCommit(t *testing.T) {
-	a, root := codingFixture(t)
-	_ = os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("chosen\n"), 0644)
-	a.mu.Lock()
-	a.services.cfg.Delivery.Checks = []config.DeliveryCheck{{Name: "wait", Argv: []string{"/bin/sh", "-c", "sleep 30"}}}
-	a.mu.Unlock()
-	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Message: "selected", Mode: "commit", Paths: []string{"chosen.txt"}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	before := git(t, root, "rev-parse", "HEAD")
-	id := protocol.CommandID(nextRuntimeID("interrupt-test"))
-	submitWorkflow(t, a, protocol.Command{ID: id, SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandRunWorkflow, Workflow: &protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: deliveryID(t, out)}})
-	time.Sleep(250 * time.Millisecond)
-	_, e = a.Submit(context.Background(), protocol.Command{ID: protocol.CommandID(nextRuntimeID("cancel")), SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandInterrupt})
-	if e != nil {
-		t.Fatal(e)
-	}
-	done := waitWorkflowCompleted(t, a, id)
-	if done.Outcome != "error" {
-		t.Fatal("interrupted workflow succeeded")
-	}
-	if git(t, root, "rev-parse", "HEAD") != before {
-		t.Fatal("interrupted workflow committed")
+	b, _ := os.ReadFile(path)
+	if string(b) != "base\n" {
+		t.Fatalf("restored content=%q, want base", b)
 	}
 }
 
@@ -373,7 +297,7 @@ func TestReviewCancelledBeforeSnapshotHasVisibleResult(t *testing.T) {
 	}
 }
 
-func TestWriteChildIsIsolatedAndExplicitlyMerged(t *testing.T) {
+func TestWriteChildIsIsolated(t *testing.T) {
 	f := &fakeLLM{script: []string{"tool:Read|file_path=a.txt", "tool:Write|file_path=a.txt;content=child change", "text:done"}}
 	a, _ := newTestAgent(t, f)
 	root := a.services.cfg.Workspace
@@ -410,52 +334,6 @@ func TestWriteChildIsIsolatedAndExplicitlyMerged(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(row.Workspace, "a.txt"))
 	if string(b) != "child change" {
 		t.Fatalf("child did not write: %q", b)
-	}
-	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowMerge, Action: "prepare", ID: string(row.SessionID)})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowMerge, Action: "apply", ID: deliveryID(t, out)}); e != nil {
-		t.Fatal(e)
-	}
-	b, _ = os.ReadFile(filepath.Join(root, "a.txt"))
-	if string(b) != "child change" {
-		t.Fatal("merge missing")
-	}
-	if _, err := os.Stat(row.Workspace); !os.IsNotExist(err) {
-		t.Fatal("merged child workspace retained", err)
-	}
-	if listing := git(t, root, "worktree", "list", "--porcelain"); strings.Contains(listing, filepath.Base(row.Workspace)) {
-		t.Fatal("merged worktree registration retained", listing)
-	}
-}
-
-func TestDeliveryCreatesInitialCommitWithoutIndex(t *testing.T) {
-	root := t.TempDir()
-	git(t, root, "init", "-q")
-	git(t, root, "config", "user.name", "Test")
-	git(t, root, "config", "user.email", "test@example.invalid")
-	git(t, root, "config", "commit.gpgsign", "false")
-	_ = os.WriteFile(filepath.Join(root, "first.txt"), []byte("first\n"), 0644)
-	cfg := config.Default()
-	cfg.Workspace = root
-	cfg.SessionDir = t.TempDir()
-	cfg.PermissionMode = "auto"
-	cfg.EnableGuardian = config.BoolPtr(false)
-	a, e := testNew(t, &cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer a.Close()
-	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Message: "initial", Mode: "commit", Paths: []string{"first.txt"}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: deliveryID(t, out)}); e != nil {
-		t.Fatal(e)
-	}
-	if got := git(t, root, "show", "HEAD:first.txt"); got != "first\n" {
-		t.Fatal(got)
 	}
 }
 
@@ -500,39 +378,6 @@ func TestPreparedRestoreSurvivesSessionRestart(t *testing.T) {
 	b, _ := os.ReadFile(path)
 	if string(b) != "base\n" {
 		t.Fatalf("restart recovery: %q", b)
-	}
-}
-
-func TestDeliveryResumeAfterPushFailureDoesNotCommitAgain(t *testing.T) {
-	a, root := codingFixture(t)
-	remote := t.TempDir()
-	git(t, remote, "init", "--bare", "-q")
-	git(t, root, "remote", "add", "origin", remote)
-	_ = os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("chosen\n"), 0644)
-	out, e := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Message: "ship", Mode: "push", Remote: "origin", Paths: []string{"chosen.txt"}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	id := deliveryID(t, out)
-	_, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: id})
-	if e == nil {
-		t.Fatal("push succeeded without writable remote directory")
-	}
-	commit := strings.TrimSpace(git(t, root, "rev-parse", "HEAD"))
-	status, e := a.deliveryStatus(id)
-	if e != nil || status.Stage != "push_requested" {
-		t.Fatalf("local commit not retained: %+v %v", status, e)
-	}
-	a.services.sandbox.AddDir(remote)
-	if _, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "resume", ID: id}); e != nil {
-		t.Fatal(e)
-	}
-	if strings.TrimSpace(git(t, root, "rev-parse", "HEAD")) != commit {
-		t.Fatal("resume committed again")
-	}
-	branch := strings.TrimSpace(git(t, root, "symbolic-ref", "HEAD"))
-	if strings.TrimSpace(git(t, remote, "rev-parse", branch)) != commit {
-		t.Fatal("resume did not push exact candidate")
 	}
 }
 
@@ -639,89 +484,5 @@ func TestConversationRestoreBackupDoesNotPretendToCaptureFiles(t *testing.T) {
 	}
 	if _, err := runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowRestore, Action: "prepare", ID: points[0].ID, Mode: "code", Scope: "snapshot"}); err == nil {
 		t.Fatal("conversation-only backup accepted full workspace restore")
-	}
-}
-
-func TestDeliveryUsesGitFileModesForFinalValidation(t *testing.T) {
-	for _, tc := range []struct {
-		name             string
-		mode             os.FileMode
-		changeExecutable bool
-	}{
-		{"private-file", 0600, false},
-		{"private-executable", 0700, false},
-		{"executable-bit-changed-after-prepare", 0600, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a, root := codingFixture(t)
-			path := filepath.Join(root, "chosen.txt")
-			if err := os.WriteFile(path, []byte("selected\n"), tc.mode); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(path, tc.mode); err != nil {
-				t.Fatal(err)
-			}
-			oldHead := git(t, root, "rev-parse", "HEAD")
-			indexBefore, err := os.ReadFile(filepath.Join(root, ".git", "index"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out, err := runCoding(t, a, protocol.WorkflowCommand{
-				Kind: protocol.WorkflowCommitPushPR, Action: "prepare", Message: "selected",
-				Mode: "commit", Paths: []string{"chosen.txt"},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.changeExecutable {
-				if err := os.Chmod(path, 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			out, err = runCoding(t, a, protocol.WorkflowCommand{
-				Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: deliveryID(t, out),
-			})
-			if tc.changeExecutable {
-				if err == nil || !strings.Contains(err.Error(), "workspace changed") {
-					t.Fatalf("changed executable bit did not produce a stale-plan error: %v", err)
-				}
-				indexAfter, readErr := os.ReadFile(filepath.Join(root, ".git", "index"))
-				if readErr != nil || string(indexAfter) != string(indexBefore) || git(t, root, "rev-parse", "HEAD") != oldHead {
-					t.Fatal("stale mode check changed the user index or branch", readErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("valid Git file mode rejected: %v (%s)", err, out)
-			}
-			if got := git(t, root, "show", "HEAD:chosen.txt"); got != "selected\n" {
-				t.Fatalf("wrong committed content: %q", got)
-			}
-			if got := git(t, root, "status", "--porcelain"); got != "" {
-				t.Fatalf("mode normalization left worktree changes: %q", got)
-			}
-		})
-	}
-}
-
-func TestSetWorkspaceRelativeToCurrentWorkspace(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "review-relative-child")
-	if err := os.Mkdir(target, 0700); err != nil {
-		t.Fatal(err)
-	}
-	a := newGithubAgent(t, dir)
-	defer a.Close()
-	cmd := protocol.Command{ID: "review-relative-cd", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandSetWorkspace, Workspace: &protocol.WorkspaceCommand{Path: "review-relative-child"}}
-	receipt, err := a.Submit(context.Background(), cmd)
-	if err != nil || receipt.Rejected() {
-		t.Fatalf("submit: %+v %v", receipt, err)
-	}
-	final := waitFormalCommandReceipt(t, a, cmd.ID)
-	if final.Rejected() {
-		t.Fatalf("relative cd resolved outside current workspace: %+v", final.Error)
-	}
-	if got := a.configSnapshot().Workspace; got != target {
-		t.Fatalf("workspace=%s want=%s", got, target)
 	}
 }

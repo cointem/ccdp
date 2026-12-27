@@ -330,12 +330,11 @@ func TestReconnectIsBoundedAndScoped(t *testing.T) {
 	if _, cmd := m.update(reconnectMsg{sessionID: "other", generation: m.watchGeneration}); cmd != nil {
 		t.Fatal("stale session retry must not attach")
 	}
-	generation := m.watchGeneration
-	cmd := m.reconnect()
-	if cmd == nil || m.watchGeneration == generation || m.watchRetry != 0 {
-		t.Fatal("manual reconnect must invalidate previous attempts")
+	if _, cmd := m.update(reconnectMsg{sessionID: m.sessionID, generation: m.watchGeneration}); cmd == nil {
+		t.Fatal("current session retry must attach")
+	} else {
+		m.handleWatchOpened(cmd().(watchOpenedMsg))
 	}
-	m.handleWatchOpened(cmd().(watchOpenedMsg))
 	if m.client.(*recordingClient).submitCount() != 0 {
 		t.Fatal("reconnect must never replay commands")
 	}
@@ -413,7 +412,8 @@ func TestCommandCompletionOverlaysWithoutMovingHistory(t *testing.T) {
 			t.Fatal("opening completion resized or scrolled history")
 		}
 		chrome := m.composeChrome()
-		bottom := m.height - presentationHeight(chrome.input, width) - presentationHeight(chrome.footer, width)
+		footerHeight := presentationHeight(chrome.footer, width)
+		bottom := m.height - presentationHeight(m.renderInput(), width) - footerHeight
 		top := bottom - presentationHeight(chrome.surface, width)
 		after := strings.Split(sanitizeANSI(m.View()), "\n")
 		for row := range before {
@@ -421,7 +421,7 @@ func TestCommandCompletionOverlaysWithoutMovingHistory(t *testing.T) {
 				continue
 			}
 			if before[row] != after[row] {
-				t.Fatalf("width %d: row %d moved outside overlay", width, row)
+				t.Fatalf("width %d: row %d moved outside overlay (top=%d bottom=%d)", width, row, top, bottom)
 			}
 		}
 		m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})

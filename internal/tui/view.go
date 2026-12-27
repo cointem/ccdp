@@ -42,6 +42,11 @@ func (m Model) View() string {
 		}
 		popup := presentationRows(overlay, popupWidth)
 		bottom := max(0, len(rows)-presentationHeight(chrome.input, m.width)-presentationHeight(chrome.footer, m.width))
+		if m.activePanel() == panelCommands || m.activePanel() == panelFiles {
+			// Anchor autocomplete palettes flush on top of the composer box,
+			// covering the status lane while open so the composer never shifts.
+			bottom = max(0, len(rows)-presentationHeight(m.renderInput(), m.width)-presentationHeight(chrome.footer, m.width))
+		}
 		// Focus-owning dialogs may cover the composer; its underlying position
 		// stays intact and is restored when the dialog closes.
 		if !m.composerVisible() {
@@ -194,10 +199,9 @@ func (m *Model) renderReaderView() string {
 	width := max(1, m.width-2)
 	state := m.renderPersistentStatus()
 	readerTitle := styleModalTitle.Render(truncateDisplay(sanitizeANSI(m.readerHeader()), width))
-	bodyHeight := max(1, m.height-presentationHeight(m.renderHeader(), width)-presentationHeight(readerTitle, width)-presentationHeight(m.readerStatus(), width)-presentationHeight(m.readerHint(), width)-presentationHeight(state, width)-1)
+	bodyHeight := max(1, m.height-presentationHeight(readerTitle, width)-presentationHeight(m.readerStatus(), width)-presentationHeight(m.readerHint(), width)-presentationHeight(state, width)-1)
 	body := m.readerBody(width, bodyHeight)
 	segments := []presentationSegment{
-		{text: m.renderHeader(), mandatory: true},
 		{text: readerTitle, mandatory: true},
 		{text: body, mandatory: false},
 		{text: m.readerStatus(), mandatory: true},
@@ -362,6 +366,9 @@ func renderItemWidth(it *historyCell, width int) string {
 		return styleStatus.Render("· " + text)
 
 	case "system":
+		if strings.HasPrefix(text, "◎ ") {
+			return styleStatus.Render(text)
+		}
 		return styleSystem.Render(text)
 
 	default:

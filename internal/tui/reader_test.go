@@ -157,15 +157,15 @@ func TestOperationReportReceiptOrderingAndRecovery(t *testing.T) {
 		t.Run(order, func(t *testing.T) {
 			m, d := routingTestModel()
 			defer m.Close()
-			const id protocol.CommandID = "apply-report"
-			const output = "patch failed\nerror: a.go: patch does not apply"
+			const id protocol.CommandID = "export-report"
+			const output = "export failed\nerror: path is not writable"
 			m.client = &recoveryClient{recordingClient: d.clients["root"],
-				result: protocol.OperationResult{ID: id, Complete: true, Status: "error", Output: output, Error: "git apply exited with status 1"}}
-			m.submitCommand(protocol.Command{ID: id, Type: protocol.CommandApply}, "apply")
+				result: protocol.OperationResult{ID: id, Complete: true, Status: "error", Output: output, Error: "export failed"}}
+			m.submitCommand(protocol.Command{ID: id, Type: protocol.CommandExport}, "export")
 			receipt := protocol.Receipt{CommandID: id, SessionID: "root", OperationID: protocol.OperationID(id),
-				Status: protocol.ReceiptRejected, Error: &protocol.CommandError{Code: protocol.ErrorInternal, Message: "git apply exited with status 1"}}
+				Status: protocol.ReceiptRejected, Error: &protocol.CommandError{Code: protocol.ErrorInternal, Message: "export failed"}}
 			event := protocol.EventView{SessionID: "root", Kind: protocol.EventToolResult,
-				Tool: &protocol.ToolView{ID: protocol.CallID(id), Name: "apply", Status: "error", Output: output}}
+				Tool: &protocol.ToolView{ID: protocol.CallID(id), Name: "export", Status: "error", Output: output}}
 			if order == "result-first" {
 				m.handleProtocolEvent(event)
 			}
@@ -191,7 +191,7 @@ func TestOperationReportReceiptOrderingAndRecovery(t *testing.T) {
 	}
 	m, _ := routingTestModel()
 	defer m.Close()
-	m.submitCommand(protocol.Command{ID: "denied", Type: protocol.CommandApply}, "apply")
+	m.submitCommand(protocol.Command{ID: "denied", Type: protocol.CommandExport}, "export")
 	m.applyReceipt(protocol.Receipt{CommandID: "denied", SessionID: "root", Status: protocol.ReceiptRejected}, "")
 	if len(m.operationReports) != 0 {
 		t.Fatal("admission rejection retained a nonexistent report")
@@ -486,7 +486,7 @@ func TestQueryResultAfterChildNavigation(t *testing.T) {
 				client.err = errors.New("query unavailable")
 			}
 			m.client = client
-			query := m.runQuery(protocol.QueryGitHub, "GitHub status requested")
+			query := m.runQuery(protocol.QueryConfig, "configuration report requested")
 			id := m.latestOperation
 			var msg queryReportMsg
 			if result != "cancelled" {

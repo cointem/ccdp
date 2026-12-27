@@ -30,7 +30,7 @@ func (a *Agent) applySettingsCommand(cmd protocol.Command, mutate settingsMutato
 	defer a.settingsCommitMu.Unlock()
 
 	a.mu.Lock()
-	if a.capabilities.capabilityRevoking && (cmd.Type == protocol.CommandSetSandboxPolicy || cmd.Type == protocol.CommandSetWorkspace || cmd.Type == protocol.CommandTrustProject) {
+	if a.capabilities.capabilityRevoking && (cmd.Type == protocol.CommandSetSandboxPolicy || cmd.Type == protocol.CommandTrustProject) {
 		a.mu.Unlock()
 		return a.rejectedReceipt(cmd, protocol.ErrorBusy, "sandbox capability revocation is in progress")
 	}

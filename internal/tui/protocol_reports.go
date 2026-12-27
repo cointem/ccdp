@@ -362,13 +362,6 @@ func (m *Model) executeSelectorAction(action selectorAction, optionID string) te
 		policy.Mode = optionID
 		return m.submitCommand(protocol.Command{Type: protocol.CommandSetPermissionPolicy,
 			PermissionPolicy: &protocol.SetPermissionPolicy{Policy: policy}}, "permission mode → "+optionID)
-	case selectorRewind:
-		keep, ok := parseRewindOption(optionID)
-		if !ok {
-			return nil
-		}
-		return m.submitCommand(protocol.Command{Type: protocol.CommandRewindConversation,
-			Rewind: &protocol.RewindConversation{Count: keep}}, fmt.Sprintf("rewind to message %d submitted", keep))
 	case selectorResume:
 		return m.openResumeSession(optionID)
 	}
@@ -385,11 +378,6 @@ func (m *Model) pendingChildInteraction() *protocol.ChildSession {
 		}
 	}
 	return nil
-}
-
-func parseRewindOption(id string) (int, bool) {
-	n, err := strconv.Atoi(strings.TrimPrefix(id, "keep:"))
-	return n, err == nil && strings.HasPrefix(id, "keep:") && n >= 0
 }
 
 // Keep structured artifacts machine-readable on disk while presenting review

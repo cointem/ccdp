@@ -44,48 +44,23 @@ func ParseCodingWorkflow(name string, args []string) (protocol.WorkflowCommand, 
 				args = args[1:]
 			}
 		}
-	case "rewind", "merge":
+	case "rewind":
 		w.Kind = protocol.WorkflowRestore
-		if name == "merge" {
-			w.Kind = protocol.WorkflowMerge
-		}
 		w.Action = "list"
 		if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 			w.Action = args[0]
 			args = args[1:]
 		}
-		if w.Action != "list" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+		if w.Action == "create" {
+			var summary []string
+			for len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+				summary = append(summary, args[0])
+				args = args[1:]
+			}
+			w.Message = strings.Join(summary, " ")
+		} else if w.Action != "list" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 			w.ID = args[0]
 			args = args[1:]
-		}
-	case "index":
-		w.Kind = protocol.WorkflowIndex
-		if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-			w.Action = args[0]
-			args = args[1:]
-		}
-	case "deliver", "commit-push-pr":
-		w.Kind = protocol.WorkflowCommitPushPR
-		w.Action = "prepare"
-		if len(args) > 0 {
-			switch args[0] {
-			case "prepare", "inspect", "apply", "resume":
-				w.Action = args[0]
-				args = args[1:]
-			}
-		}
-		if w.Action == "apply" || w.Action == "resume" {
-			if len(args) > 0 {
-				w.ID = args[0]
-				args = args[1:]
-			}
-		} else {
-			var message []string
-			for len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-				message = append(message, args[0])
-				args = args[1:]
-			}
-			w.Message = strings.Join(message, " ")
 		}
 	default:
 		return w, fmt.Errorf("unknown coding command %q", name)
@@ -94,20 +69,8 @@ func ParseCodingWorkflow(name string, args []string) (protocol.WorkflowCommand, 
 		key := args[0]
 		args = args[1:]
 		switch key {
-		case "--all":
-			w.Scope = "all"
-			continue
 		case "--staged":
 			w.Scope = "staged"
-			continue
-		case "--draft":
-			w.Draft = true
-			continue
-		case "--local":
-			if w.Kind != protocol.WorkflowCommitPushPR {
-				return w, fmt.Errorf("--local is only supported by delivery commands")
-			}
-			w.Mode = "commit"
 			continue
 		}
 		if len(args) == 0 {
@@ -145,20 +108,10 @@ func ParseCodingWorkflow(name string, args []string) (protocol.WorkflowCommand, 
 			w.Parent = n
 		case "--path":
 			w.Paths = append(w.Paths, v)
-		case "--hunk":
-			w.Hunks = append(w.Hunks, v)
 		case "--mode":
 			w.Mode = v
-		case "--remote":
-			w.Remote = v
 		case "--message":
 			w.Message = v
-		case "--title":
-			w.Title = v
-		case "--body":
-			w.Body = v
-		case "--plan":
-			w.ID = v
 		default:
 			return w, fmt.Errorf("unknown option %s", key)
 		}

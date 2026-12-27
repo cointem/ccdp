@@ -30,6 +30,15 @@ const (
 	BusyQueue  BusyRule = "queue"
 )
 
+// Subcommand describes one structured subcommand for level-2 completion and
+// argument hints.
+type Subcommand struct {
+	Name      string
+	ArgHint   string
+	Help      string
+	NeedsArgs bool
+}
+
 // Entry is the complete metadata for one slash command. Name is the stable
 // canonical command name; aliases are alternate spellings accepted by the
 // parser and completion UI.
@@ -37,6 +46,9 @@ type Entry struct {
 	Name                 string
 	Aliases              []string
 	Help                 string
+	ArgHint              string
+	NeedsArgs            bool
+	Subcommands          []Subcommand
 	Feedback             Feedback
 	Busy                 BusyRule
 	Transcript           bool
@@ -52,6 +64,13 @@ type Catalog struct {
 	byID    map[string]string
 }
 
+func cloneEntry(e Entry) Entry {
+	e.Aliases = append([]string(nil), e.Aliases...)
+	e.TransientSubcommands = append([]string(nil), e.TransientSubcommands...)
+	e.Subcommands = append([]Subcommand(nil), e.Subcommands...)
+	return e
+}
+
 // New builds a catalog from entries. Names are normalized to lower case and
 // duplicate aliases are rejected by retaining the first declaration. The
 // returned catalog owns copies of all caller-provided slices.
@@ -62,7 +81,7 @@ func New(entries []Entry) Catalog {
 		if name == "" {
 			continue
 		}
-		e := src
+		e := cloneEntry(src)
 		e.Name = name
 		e.Aliases = normalizeNames(src.Aliases)
 		e.TransientSubcommands = normalizeNames(src.TransientSubcommands)
@@ -108,15 +127,19 @@ func normalizeNames(names []string) []string {
 	return out
 }
 
+// OrderedEntries returns canonical entries in their curated declaration order.
+func (c Catalog) OrderedEntries() []Entry {
+	out := make([]Entry, len(c.entries))
+	for i, e := range c.entries {
+		out[i] = cloneEntry(e)
+	}
+	return out
+}
+
 // Entries returns canonical entries in stable alphabetical order. Aliases
 // remain attached to their canonical entry.
 func (c Catalog) Entries() []Entry {
-	out := make([]Entry, len(c.entries))
-	for i, e := range c.entries {
-		out[i] = e
-		out[i].Aliases = append([]string(nil), e.Aliases...)
-		out[i].TransientSubcommands = append([]string(nil), e.TransientSubcommands...)
-	}
+	out := c.OrderedEntries()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
@@ -151,9 +174,7 @@ func (c Catalog) Lookup(name string) (Entry, bool) {
 	if !ok {
 		return Entry{}, false
 	}
-	e.Aliases = append([]string(nil), e.Aliases...)
-	e.TransientSubcommands = append([]string(nil), e.TransientSubcommands...)
-	return e, true
+	return cloneEntry(e), true
 }
 
 // Canonical returns the stable name for a canonical name or alias.
@@ -186,6 +207,140 @@ func (c Catalog) Suggestions(prefix string) []string {
 		}
 	}
 	return out
+}
+
+// Match returns canonical entries matching query, ranked from exact/prefix
+// down to substring, fuzzy subsequence, and description keyword matches.
+// An empty query returns all canonical entries in curated frequency order.
+func (c Catalog) Match(query string) []Entry {
+	query = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "/"))
+	if query == "" {
+		return c.OrderedEntries()
+	}
+	type scored struct {
+		entry Entry
+		tier  int
+		order int
+	}
+	var results []scored
+	for i, e := range c.entries {
+		tier := matchEntryTier(e, query)
+		if tier >= 0 {
+			results = append(results, scored{entry: cloneEntry(e), tier: tier, order: i})
+		}
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].tier != results[j].tier {
+			return results[i].tier < results[j].tier
+		}
+		return results[i].order < results[j].order
+	})
+	out := make([]Entry, len(results))
+	for i, r := range results {
+		out[i] = r.entry
+	}
+	return out
+}
+
+// MatchSubcommands returns subcommands of cmdName matching query, ranked from
+// exact/prefix to substring, fuzzy, and description matches.
+func (c Catalog) MatchSubcommands(cmdName, query string) []Subcommand {
+	e, ok := c.Lookup(cmdName)
+	if !ok || len(e.Subcommands) == 0 {
+		return nil
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return e.Subcommands
+	}
+	type scored struct {
+		sub   Subcommand
+		tier  int
+		order int
+	}
+	var results []scored
+	for i, s := range e.Subcommands {
+		name := strings.ToLower(s.Name)
+		tier := -1
+		switch {
+		case name == query:
+			tier = 0
+		case strings.HasPrefix(name, query):
+			tier = 1
+		case strings.Contains(name, query):
+			tier = 2
+		case fuzzyMatch(name, query):
+			tier = 3
+		case strings.Contains(strings.ToLower(s.Help), query):
+			tier = 4
+		}
+		if tier >= 0 {
+			results = append(results, scored{sub: s, tier: tier, order: i})
+		}
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].tier != results[j].tier {
+			return results[i].tier < results[j].tier
+		}
+		return results[i].order < results[j].order
+	})
+	out := make([]Subcommand, len(results))
+	for i, r := range results {
+		out[i] = r.sub
+	}
+	return out
+}
+
+func matchEntryTier(e Entry, query string) int {
+	if e.Name == query {
+		return 0
+	}
+	for _, a := range e.Aliases {
+		if a == query {
+			return 0
+		}
+	}
+	if strings.HasPrefix(e.Name, query) {
+		return 1
+	}
+	for _, a := range e.Aliases {
+		if strings.HasPrefix(a, query) {
+			return 2
+		}
+	}
+	if strings.Contains(e.Name, query) {
+		return 3
+	}
+	if fuzzyMatch(e.Name, query) {
+		return 4
+	}
+	if strings.Contains(strings.ToLower(e.Help), query) {
+		return 5
+	}
+	for _, sub := range e.Subcommands {
+		if strings.Contains(strings.ToLower(sub.Name), query) {
+			return 5
+		}
+	}
+	return -1
+}
+
+// fuzzyMatch reports whether all runes of query appear in target in order.
+func fuzzyMatch(target, query string) bool {
+	if query == "" {
+		return true
+	}
+	qr := []rune(query)
+	qi := 0
+	for _, r := range target {
+		if r == qr[qi] {
+			qi++
+			if qi == len(qr) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Help renders the command directory. This text is generated from the same
@@ -229,65 +384,115 @@ func prefixed(names []string) []string {
 	return out
 }
 
-// Default is the command directory for the current CLI. It intentionally
-// includes init, which historically existed in the dispatcher but was absent
-// from the old help parser, and ? as the documented help alias.
+// Default is the command directory for the current CLI, ordered by common
+// interactive usage frequency so the slash-command palette surfaces high-value
+// commands first.
 func Default() Catalog {
 	return New([]Entry{
-		{Name: "reconnect", Help: "reattach to session updates without resending commands", Feedback: FeedbackNotice, Busy: BusyAllow},
-		{Name: "pending", Help: "open a pending question or approval", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "goal", Help: "[objective|edit|pause|resume|clear|budget] manage a persistent goal", Feedback: FeedbackReport, Busy: BusyAllow, Mutation: true},
-		{Name: "tasks", Help: "toggle the current task checklist", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "agents", Help: "browse child agents, progress and pending approvals", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "agent", Help: "<id> [send|followup|interrupt|cancel|continue <text>]", Busy: BusyAllow},
-		{Name: "parent", Help: "view the parent agent without stopping execution", Busy: BusyAllow},
-		{Name: "root", Help: "view the main agent without stopping execution", Busy: BusyAllow},
-		{Name: "transcript", Aliases: []string{"details"}, Help: "read full messages and tool output; search, copy and return", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "agent-history", Help: "[before] browse saved messages and tool output", Busy: BusyAllow},
-		{Name: "agent-output", Help: "<item-id> [offset] read a full saved output page", Busy: BusyAllow},
-		{Name: "stop-tree", Help: "cancel and join the main run and all child runs", Busy: BusyAllow, Mutation: true},
-		{Name: "help", Aliases: []string{"?"}, Help: "show this help", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "clear", Help: "clear conversation history", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "compact", Help: "compact context now", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "context", Help: "visualize context window use and cumulative tokens", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "config", Help: "show runtime configuration or set a session setting", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, TransientSubcommands: []string{"set"}},
-		{Name: "doctor", Help: "run environment diagnostics", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "permissions", Help: "show or manage permission rules", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, TransientSubcommands: []string{"allow", "deny", "remove"}, Mutation: true},
-		{Name: "memory", Help: "automatic memory: on, readonly, off, read, search, save, edit, delete, tidy, history, extract", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "tidy", "history", "extract"}, Mutation: true},
-		{Name: "github", Help: "show GitHub integration status", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "pr-comments", Help: "fetch review comments on the current PR", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "commit-push-pr", Aliases: []string{"deliver"}, Help: "prepare selected changes, then apply/resume delivery", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "reload", Help: "reload .ccdp/settings.json at runtime", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "providers", Help: "show registered LLM providers", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "mcp", Help: "show connected MCP servers, tools, resources, prompts", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "hooks", Help: "browse configured lifecycle hooks", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "skills", Help: "list available skills", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "mode", Help: "choose or switch permission mode", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "model", Help: "choose or switch the active model", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "effort", Help: "choose reasoning effort with left/right; unset resolves to built-in medium", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "verbosity", Help: "choose response verbosity: low|medium|high|default", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
-		{Name: "sandbox", Help: "[revoke all] show Seatbelt and authorized-root diagnostics or revoke all session access", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, Mutation: true},
-		{Name: "remove", Help: "remove the last n messages", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "rewind", Help: "list/prepare/apply/recover checkpoints; --mode code|conversation|both", Feedback: FeedbackSelector, Busy: BusyReject, Mutation: true},
-		{Name: "fork", Help: "branch a new session from message n", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "checkpoint", Help: "create or restore a checkpoint", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "merge", Help: "list/prepare/apply isolated child changes", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "index", Help: "inspect or refresh code navigation", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "review", Help: "review an immutable snapshot: uncommitted|staged|branch|commit", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "add-dir", Help: "allow the sandbox to touch another directory", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "disallowed-dir", Help: "block a directory in the sandbox", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "export", Help: "export the conversation as markdown", Feedback: FeedbackOperation, Busy: BusyAllow, Mutation: true},
-		{Name: "diff", Help: "show git status and a diff of changes", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "cd", Help: "change the working directory", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "trust", Help: "trust or untrust the current project", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "pwd", Help: "show the current working directory", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "statusline", Help: "show or set statusline items", Feedback: FeedbackSelector, Busy: BusyAllow},
-		{Name: "apply", Help: "apply a git patch or send a plan to the agent", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
-		{Name: "git", Help: "run a git command in the workspace", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, Mutation: true},
-		{Name: "resume", Help: "resume a saved session", Feedback: FeedbackSelector, Busy: BusyReject, Mutation: true},
-		{Name: "status", Help: "show session details", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "commands", Help: "list custom slash commands", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
-		{Name: "quit", Aliases: []string{"exit"}, Help: "quit ccdp", Feedback: FeedbackNotice, Busy: BusyAllow},
-		{Name: "init", Help: "create project instruction file", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "model", Help: "切换当前模型", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
+		{Name: "effort", Help: "调整推理强度 (Reasoning Effort)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
+		{Name: "mode", Help: "切换审批模式 (auto / manual)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
+		{Name: "context", Help: "查看上下文窗口占用与累计 Token", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "compact", Help: "立即压缩当前对话上下文", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{
+			Name: "review", Help: "审查代码改动", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
+			Subcommands: []Subcommand{
+				{Name: "uncommitted", Help: "审查当前未提交改动"},
+				{Name: "staged", Help: "审查暂存区 (staged) 改动"},
+				{Name: "branch", ArgHint: "<base>", Help: "审查相对指定分支的改动", NeedsArgs: true},
+				{Name: "commit", ArgHint: "<oid>", Help: "审查指定提交的改动", NeedsArgs: true},
+				{Name: "list", Help: "列出当前会话的审查记录"},
+				{Name: "report", ArgHint: "<id>", Help: "查看指定审查报告", NeedsArgs: true},
+				{Name: "save", ArgHint: "<id>", Help: "重试保存指定审查报告", NeedsArgs: true},
+			},
+		},
+		{
+			Name: "rewind", Help: "管理检查点或回退对话历史", ArgHint: "[list|create|prepare|apply|recover|<n>]", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "list", Help: "列出当前会话的恢复点"},
+				{Name: "create", ArgHint: "[说明]", Help: "手动创建完整工作区检查点"},
+				{Name: "prepare", ArgHint: "<id> [--mode code|conversation|both]", Help: "预览恢复计划", NeedsArgs: true},
+				{Name: "apply", ArgHint: "<plan-id>", Help: "执行已生成的恢复计划", NeedsArgs: true},
+				{Name: "recover", ArgHint: "<plan-id>", Help: "继续未完成的恢复计划", NeedsArgs: true},
+			},
+		},
+		{Name: "diff", Help: "查看工作区 git diff", ArgHint: "[path...]", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "agents", Help: "浏览子 Agent 状态、进度与待审批项", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{
+			Name: "agent", Help: "查看或控制子 Agent", ArgHint: "<id|root|parent|stop-tree>", Busy: BusyAllow,
+			Subcommands: []Subcommand{
+				{Name: "root", Help: "返回主 Agent 会话"},
+				{Name: "parent", Help: "返回上级 Agent 会话"},
+				{Name: "stop-tree", Help: "停止主任务与全部子任务"},
+			},
+		},
+		{Name: "pending", Help: "打开待处理的审批或提问", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{
+			Name: "goal", Help: "设置或管理持续推进目标", ArgHint: "[目标|pause|resume|edit|budget|clear]", Feedback: FeedbackReport, Transcript: true, TransientSubcommands: []string{"pause", "resume", "clear", "budget"}, Busy: BusyAllow, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "pause", Help: "暂停当前持续目标与子任务"},
+				{Name: "resume", Help: "恢复已暂停的持续目标"},
+				{Name: "edit", ArgHint: "<新目标>", Help: "修改目标内容并保留已用预算", NeedsArgs: true},
+				{Name: "budget", ArgHint: "<tokens|off>", Help: "调整或取消目标 Token 预算", NeedsArgs: true},
+				{Name: "clear", Help: "停止并清除当前持续目标"},
+			},
+		},
+		{Name: "tasks", Help: "显示或隐藏当前任务清单", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "transcript", Help: "打开完整转录阅读器（支持搜索与复制）", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "resume", Help: "恢复历史会话", ArgHint: "[session-id]", Feedback: FeedbackSelector, Busy: BusyReject, Mutation: true},
+		{Name: "fork", Help: "从指定消息分支出新会话", ArgHint: "[n]", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "clear", Help: "清空当前对话历史", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{
+			Name: "memory", Help: "管理长期自动记忆", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
+			TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "tidy", "history", "extract"}, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "on", Help: "开启自动读写记忆"},
+				{Name: "readonly", Help: "设为只读记忆模式"},
+				{Name: "off", Help: "关闭自动记忆"},
+				{Name: "read", ArgHint: "<id>", Help: "查看指定记忆正文", NeedsArgs: true},
+				{Name: "search", ArgHint: "<关键词>", Help: "搜索项目记忆", NeedsArgs: true},
+				{Name: "save", ArgHint: "[--user] <内容>", Help: "手动保存一条记忆", NeedsArgs: true},
+				{Name: "edit", ArgHint: "<id> <原文> | <新文>", Help: "编辑指定记忆片段", NeedsArgs: true},
+				{Name: "delete", ArgHint: "<id>", Help: "删除指定记忆", NeedsArgs: true},
+				{Name: "tidy", Help: "合并重复的项目记忆并刷新索引"},
+				{Name: "history", ArgHint: "<on|off>", Help: "开关后台历史自动提取", NeedsArgs: true},
+				{Name: "extract", ArgHint: "[session-id]", Help: "手动触发一批历史记忆提取"},
+			},
+		},
+		{
+			Name: "sandbox", Help: "查看或调整 Seatbelt 沙箱目录策略", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "add", ArgHint: "<dir>", Help: "增加可读写目录授权", NeedsArgs: true},
+				{Name: "add --read-only", ArgHint: "<dir>", Help: "增加只读目录授权", NeedsArgs: true},
+				{Name: "deny", ArgHint: "<dir>", Help: "屏蔽指定目录访问", NeedsArgs: true},
+				{Name: "revoke all", Help: "撤销当前会话全部临时授权"},
+			},
+		},
+		{
+			Name: "permissions", Help: "查看或管理权限规则 (allow / deny)", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true,
+			TransientSubcommands: []string{"allow", "deny", "remove"}, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "allow", ArgHint: "<规则>", Help: "添加始终允许规则（如 Bash:go test *）", NeedsArgs: true},
+				{Name: "deny", ArgHint: "<规则>", Help: "添加始终拒绝规则", NeedsArgs: true},
+				{Name: "remove", ArgHint: "<allow|deny> <规则>", Help: "移除已有权限规则", NeedsArgs: true},
+			},
+		},
+		{Name: "mcp", Help: "查看已连接的 MCP 服务与工具", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "hooks", Help: "浏览已配置的生命周期 Hooks", Feedback: FeedbackSelector, Busy: BusyAllow},
+		{Name: "skills", Help: "列出可用 Skills", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "config", Help: "查看当前生效的运行时配置", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "doctor", Help: "运行环境与沙箱自检", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "reload", Help: "重新加载项目 .ccdp/settings.json", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{
+			Name: "trust", Help: "信任或撤销信任当前项目配置", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true,
+			Subcommands: []Subcommand{
+				{Name: "revoke", Help: "撤销当前项目的配置信任"},
+			},
+		},
+		{Name: "verbosity", Help: "调整回答详细程度 (Verbosity)", Feedback: FeedbackSelector, Busy: BusyAllow, Mutation: true},
+		{Name: "export", Help: "将当前对话导出为 Markdown", ArgHint: "[path]", Feedback: FeedbackOperation, Busy: BusyAllow, Mutation: true},
+		{Name: "init", Help: "在工作区创建 AGENTS.md 项目指令文件", Feedback: FeedbackOperation, Busy: BusyReject, Mutation: true},
+		{Name: "help", Aliases: []string{"?"}, Help: "显示命令与快捷键帮助", Feedback: FeedbackReport, Busy: BusyAllow, Transcript: true},
+		{Name: "quit", Aliases: []string{"exit"}, Help: "退出 ccdp", Feedback: FeedbackNotice, Busy: BusyAllow},
 	})
 }

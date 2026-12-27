@@ -284,7 +284,7 @@ func (m *Manager) Update(cfg Config) {
 }
 
 // SetContext refreshes the mutable session values included in hook payloads.
-// Agent state can change at runtime through /mode, /cd, /resume and /fork.
+// Agent state can change at runtime through /mode, /resume and /fork.
 func (m *Manager) SetContext(sessionID, workspace, mode string) {
 	m.mu.Lock()
 	m.opts.SessionID = sessionID

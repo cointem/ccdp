@@ -5,10 +5,16 @@ import "testing"
 func TestDefaultCatalogHasStableCommandSurface(t *testing.T) {
 	catalog := Default()
 	names := catalog.Names()
-	if len(names) != 59 {
-		t.Fatalf("default command surface has %d spellings, want 59", len(names))
+	if len(names) != 34 {
+		t.Fatalf("default command surface has %d spellings, want 34", len(names))
 	}
-	for _, removed := range []string{"/cost", "/next", "/plan"} {
+	for _, removed := range []string{
+		"/cost", "/next", "/plan",
+		"/index", "/agent-history", "/agent-output", "/status", "/statusline", "/reconnect", "/pwd", "/cd",
+		"/pr-comments", "/github", "/commit-push-pr", "/deliver", "/apply", "/merge", "/details",
+		"/remove", "/checkpoint", "/add-dir", "/disallowed-dir", "/git", "/providers", "/commands",
+		"/parent", "/root", "/stop-tree",
+	} {
 		if _, ok := catalog.Lookup(removed); ok {
 			t.Fatalf("removed %s command is still registered", removed)
 		}
@@ -19,17 +25,29 @@ func TestDefaultCatalogHasStableCommandSurface(t *testing.T) {
 	if entry, ok := catalog.Lookup("/config"); !ok || entry.Name != "config" {
 		t.Fatalf("config lookup failed: %#v, %v", entry, ok)
 	}
-	if catalog.ShouldTranscript("config", []string{"set", "model", "x"}) {
-		t.Fatal("config set should be transient")
+	if catalog.ShouldTranscript("permissions", []string{"allow", "Bash:go test"}) {
+		t.Fatal("permissions allow should be transient")
 	}
 	if !catalog.ShouldTranscript("config", nil) {
 		t.Fatal("plain config should produce a report")
 	}
-	if entry, ok := catalog.Lookup("/details"); !ok || entry.Name != "transcript" || entry.Busy != BusyAllow || entry.Transcript || entry.Mutation {
-		t.Fatalf("details should be a read-only, transient transcript reader: %#v", entry)
+	if entry, ok := catalog.Lookup("/transcript"); !ok || entry.Name != "transcript" || entry.Busy != BusyAllow || entry.Transcript || entry.Mutation {
+		t.Fatalf("transcript should be a read-only, transient transcript reader: %#v", entry)
 	}
-	if got := catalog.Suggestions("pr-"); len(got) != 1 || got[0] != "pr-comments" {
-		t.Fatalf("suggestions = %#v, want pr-comments", got)
+	if got := catalog.Suggestions("pen"); len(got) != 1 || got[0] != "pending" {
+		t.Fatalf("suggestions = %#v, want pending", got)
+	}
+	if matched := catalog.Match("model"); len(matched) == 0 || matched[0].Name != "model" {
+		t.Fatalf("Match(model) = %#v, want model first", matched)
+	}
+	if matched := catalog.Match("ex"); len(matched) == 0 || matched[0].Name != "export" {
+		t.Fatalf("Match(ex) = %#v, want export first (canonical prefix before alias)", matched)
+	}
+	if matched := catalog.Match("exit"); len(matched) == 0 || matched[0].Name != "quit" {
+		t.Fatalf("Match(exit) = %#v, want quit via exact alias", matched)
+	}
+	if subs := catalog.MatchSubcommands("sandbox", "add"); len(subs) != 2 || subs[0].Name != "add" {
+		t.Fatalf("MatchSubcommands(sandbox, add) = %#v", subs)
 	}
 }
 

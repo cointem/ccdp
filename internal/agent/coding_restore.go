@@ -33,6 +33,17 @@ func (a *Agent) runRestore(ctx context.Context, cmd protocol.Command) (string, e
 		b, _ := json.MarshalIndent(points, "", "  ")
 		return string(b), nil
 	}
+	if w.Action == "create" {
+		p, e := a.captureRecoveryPoint(ctx, string(cmd.ID), w.Message)
+		if e != nil {
+			return "", e
+		}
+		p.After = p.Before
+		if _, e = a.commitAuxiliary(p.ID+"-sealed", p); e != nil {
+			return "", e
+		}
+		return "checkpoint " + p.ID + " created; /rewind prepare " + p.ID + " --mode both previews recovery", nil
+	}
 	if w.Action == "prepare" {
 		var point session.RecoveryPointRecorded
 		for _, p := range points {

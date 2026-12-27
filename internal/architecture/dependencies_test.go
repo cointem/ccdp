@@ -56,7 +56,6 @@ func TestExtractedPackageBoundaries(t *testing.T) {
 		"sessionview",
 		"tooling",
 		"supervision",
-		"delivery",
 		"review",
 		"compaction",
 		"sandbox",

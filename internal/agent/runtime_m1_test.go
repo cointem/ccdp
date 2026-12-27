@@ -609,12 +609,12 @@ func TestM1HistoryCommandsCommitBeforeSwap(t *testing.T) {
 		messages.Message{Role: messages.RoleAssistant, Content: "answer B"},
 	)
 
-	// The projection moves A → B → A. The final remove must commit first and
+	// The projection moves A → B → A. The final rewind must commit first and
 	// only then replace the in-memory history.
-	removeB := protocol.Command{ID: "remove-b", SessionID: sessionID, Type: protocol.CommandRemoveMessages,
-		Remove: &protocol.RemoveMessages{Count: 2}}
-	if receipt := submit(removeB); receipt.Rejected() {
-		t.Fatalf("remove B rejected: %+v", receipt)
+	rewindA := protocol.Command{ID: "rewind-a", SessionID: sessionID, Type: protocol.CommandRewindConversation,
+		Rewind: &protocol.RewindConversation{Count: 2}}
+	if receipt := submit(rewindA); receipt.Rejected() {
+		t.Fatalf("rewind A rejected: %+v", receipt)
 	}
 	view, err = ag.Snapshot(context.Background())
 	if err != nil {

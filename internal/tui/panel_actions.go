@@ -87,7 +87,7 @@ func (m *Model) handleApprovalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if handled {
 		if m.watchDisconnected {
-			m.modalErr = "Disconnected: reopen after /reconnect. Decision not submitted."
+			m.modalErr = "Disconnected: wait for reconnection and try again. Decision not submitted."
 			return m, nil
 		}
 		approval := *m.approval
