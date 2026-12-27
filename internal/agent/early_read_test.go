@@ -2,17 +2,18 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/tooling"
 )
 
@@ -27,13 +28,12 @@ func TestNetworkReadScheduling(t *testing.T) {
 		}
 	}
 	// Rendezvous at the real admission boundary, denying both before any I/O.
-	arrived := make(chan string, 2)
-	release := make(chan struct{})
-	a.services.gohooks.AddPreTool(func(name string, _ map[string]any) (plugin.ToolDecision, string) {
-		arrived <- name
-		<-release
-		return plugin.DecisionDeny, "offline test"
-	})
+	syncDir := t.TempDir()
+	arrivedFile := filepath.Join(syncDir, "arrived")
+	releaseFile := filepath.Join(syncDir, "release")
+	a.services.hooks.Update(hooks.Config{hooks.EventPreToolUse: []hooks.HookSpec{{
+		Command: fmt.Sprintf(`printf 'x\n' >> %q; while [ ! -f %q ]; do sleep 0.01; done; echo "offline test" >&2; exit 2`, arrivedFile, releaseFile),
+	}}})
 	calls := []messages.ToolCall{
 		{ID: "fetch", Name: "WebFetch", Arguments: map[string]any{"url": "https://example.invalid/"}},
 		{ID: "search", Name: mcp.ExaToolName(), Arguments: map[string]any{"query": "test"}},
@@ -43,13 +43,20 @@ func TestNetworkReadScheduling(t *testing.T) {
 		defer close(done)
 		_, _ = a.dispatchToolsForContext(calls, j)
 	}()
-	defer func() { close(release); <-done }()
-	for range calls {
-		select {
-		case <-arrived:
-		case <-time.After(3 * time.Second):
+	defer func() {
+		_ = os.WriteFile(releaseFile, []byte("go"), 0600)
+		<-done
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		data, _ := os.ReadFile(arrivedFile)
+		if strings.Count(string(data), "x\n") >= len(calls) {
+			break
+		}
+		if time.Now().After(deadline) {
 			t.Fatal("network tools did not overlap")
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -159,16 +166,15 @@ func TestEarlyReadBarriersAndDiscard(t *testing.T) {
 	if !batch.items[0].ok {
 		t.Fatal("Rg not prefetched")
 	}
-	remove := a.services.gohooks.AddPreTool(func(string, map[string]any) (plugin.ToolDecision, string) {
-		t.Error("ran hook speculatively")
-		return plugin.DecisionDeny, "deny"
-	})
+	a.services.hooks.Update(hooks.Config{hooks.EventPreToolUse: []hooks.HookSpec{{
+		Command: `echo "deny" >&2; exit 2`,
+	}}})
 	batch.observe(t.Context(), a, step)(ls)
 	<-batch.items[0].done
 	if batch.items[0].ok {
 		t.Fatal("bypassed hook")
 	}
-	remove()
+	a.services.hooks.Update(hooks.Config{})
 	a.services.perms.SetPolicy(permissions.Policy{AlwaysDeny: []string{"LS"}})
 	batch.observe(t.Context(), a, step)(ls)
 	<-batch.items[0].done

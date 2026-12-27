@@ -384,7 +384,7 @@ func (s *SessionSupervisor) executeReview(r *managedRun, ctx context.Context) (*
 		opts.Supervisor = s
 		opts.RootContext = runCtx
 		var err error
-		child, err = (childFactory{config: cfg, options: opts, tools: r.toolLease, preHooks: r.preHooks}).openAgent(runCtx)
+		child, err = (childFactory{config: cfg, options: opts, tools: r.toolLease}).openAgent(runCtx)
 		if err != nil {
 			return "", err
 		}
@@ -421,7 +421,7 @@ func (s *SessionSupervisor) executeReview(r *managedRun, ctx context.Context) (*
 		bindReviewInstructions(&cfg)
 		opts.RootContext = ctx
 		var createErr error
-		child, createErr = (childFactory{config: cfg, options: opts, tools: r.toolLease, preHooks: r.preHooks}).openAgent(ctx)
+		child, createErr = (childFactory{config: cfg, options: opts, tools: r.toolLease}).openAgent(ctx)
 		err = errors.Join(err, createErr)
 		if child != nil {
 			r.mu.Lock()

@@ -8,13 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"ccdp/internal/config"
-	"ccdp/internal/events"
 	"ccdp/internal/fsops"
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
@@ -93,70 +91,6 @@ func TestOwnerRemainsAvailableUntilFinalizationSettles(t *testing.T) {
 	}
 }
 
-func TestQueuedInputCallbackCanSubmitToOwner(t *testing.T) {
-	testInputCallbackCanSubmitToOwner(t, "queued")
-}
-func TestFirstInputCallbackCanSubmitToOwner(t *testing.T) {
-	testInputCallbackCanSubmitToOwner(t, "first")
-}
-func testInputCallbackCanSubmitToOwner(t *testing.T, callbackText string) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	var releaseOnce sync.Once
-	defer releaseOnce.Do(func() { close(release) })
-	provider := &childRuntimeTestProvider{name: "owner-callback", stream: func(ctx context.Context, _ llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
-		if calls.Add(1) == 1 {
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return llm.StreamResult{}, ctx.Err()
-			}
-		}
-		return llm.StreamResult{Text: "done", FinishReason: "stop"}, nil
-	}}
-	a, _ := newChildRuntimeTestAgent(t, provider)
-	callbackResult := make(chan error, 1)
-	dispose := a.services.evbus.Subscribe(events.TopicMessageAdded, func(_ events.Topic, payload events.Payload) {
-		message, ok := payload.(events.MessageEvent)
-		if !ok || message.Content != callbackText {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		receipt, err := a.Submit(ctx, protocol.Command{ID: "callback-query", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}})
-		if err == nil && receipt.Rejected() {
-			err = fmt.Errorf("query rejected: %+v", receipt.Error)
-		}
-		callbackResult <- err
-	})
-	defer dispose()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for _, text := range []string{"first", "queued"} {
-		cmd := protocol.NewSubmitInput(protocol.CommandID(text), protocol.SessionID(a.SessionID()), protocol.InputID(text), text, protocol.InputFollowup)
-		if receipt, err := a.Submit(ctx, cmd); err != nil || receipt.Rejected() {
-			t.Fatalf("submit: %+v %v", receipt, err)
-		}
-		if text == "first" {
-			select {
-			case <-started:
-			case <-ctx.Done():
-				t.Fatal("first provider call did not start")
-			}
-		}
-	}
-	releaseOnce.Do(func() { close(release) })
-	select {
-	case err := <-callbackResult:
-		if err != nil {
-			t.Fatalf("queued-input callback could not re-enter owner: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("queued-input notification was not delivered")
-	}
-}
-
 type finalizationCaptureFunc func(context.Context, string, *sandbox.Sandbox) (string, error)
 
 func (f finalizationCaptureFunc) Capture(ctx context.Context, workspace string, policy *sandbox.Sandbox) (string, error) {
@@ -199,36 +133,6 @@ func TestChildOutboxIncludesCleanupFailureAndFollowsSessionClosed(t *testing.T) 
 	retried, _ := a.FinishRun(context.Background(), request)
 	if retried.Fact.Child.Run.Output == result.Fact.Child.Run.Output {
 		t.Fatal("finalization retry shares mutable result")
-	}
-}
-
-func TestCatalogCallbackCanSubmitToOwner(t *testing.T) {
-	a := newRuntimeAgent(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	result := make(chan error, 1)
-	var once sync.Once
-	dispose := a.services.evbus.Subscribe(events.TopicToolChange, func(events.Topic, events.Payload) {
-		once.Do(func() {
-			receipt, err := a.Submit(ctx, protocol.Command{ID: "catalog-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandQuery, Query: &protocol.QueryCommand{Kind: protocol.QueryConfig}})
-			if err == nil && receipt.Rejected() {
-				err = fmt.Errorf("query rejected: %+v", receipt.Error)
-			}
-			result <- err
-		})
-	})
-	defer dispose()
-	receipt, err := a.Submit(ctx, protocol.Command{ID: "reload-callback", SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandReloadSettings, Reload: &protocol.ReloadCommand{}})
-	if err != nil || receipt.Rejected() {
-		t.Fatalf("reload: %+v %v", receipt, err)
-	}
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("catalog callback blocked session owner")
 	}
 }
 

@@ -387,7 +387,7 @@ func TestSupervisorRejectsExpiredStepInsteadOfBorrowingClosedMCP(t *testing.T) {
 	a.sequences.turnSeq = 1
 	a.children.childStep = &childStepSnapshot{mcpLease: lease, toolLease: lease.Tools, cfg: cfg, binding: a.modelsState.activeBinding, models: a.services.models.Freeze(), turn: 1, registryNames: a.services.registry.Names()}
 	a.mu.Unlock()
-	_, _, _, _, _, err := a.services.supervisor.prepare(a, childPurposeTask, "")
+	_, _, _, _, err := a.services.supervisor.prepare(a, childPurposeTask, "")
 	if err == nil {
 		t.Fatal("closed generation was borrowed by continuation")
 	}

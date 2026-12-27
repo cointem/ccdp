@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"ccdp/internal/events"
 	"ccdp/internal/llm"
 	"ccdp/internal/tools"
 )
@@ -161,98 +160,3 @@ func TestModelRegistryDefaultRouteMatchesConnection(t *testing.T) {
 		t.Fatalf("adapter speaking the previous wire format was reused: provider=%v ok=%v", got, ok)
 	}
 }
-
-// ---------- GoHooks ----------
-
-func TestGoHooksPreVerdict(t *testing.T) {
-	g := NewGoHooks()
-	g.AddPreTool(func(name string, args map[string]any) (ToolDecision, string) {
-		if name == "Blocked" {
-			return DecisionDeny, "blocked for test"
-		}
-		return DecisionNone, ""
-	})
-	if dec, reason := g.RunPreTool("Blocked", nil); dec != DecisionDeny || reason != "blocked for test" {
-		t.Fatalf("expected deny verdict, got %v %q", dec, reason)
-	}
-	if dec, _ := g.RunPreTool("Other", nil); dec != DecisionNone {
-		t.Fatalf("expected no verdict, got %v", dec)
-	}
-}
-
-func TestGoHooksDisposer(t *testing.T) {
-	g := NewGoHooks()
-	dispose := g.AddPreTool(func(name string, args map[string]any) (ToolDecision, string) {
-		return DecisionAllow, "x"
-	})
-	dispose()
-	if dec, _ := g.RunPreTool("Any", nil); dec != DecisionNone {
-		t.Fatal("hook should be removed after dispose")
-	}
-}
-
-func TestGoHooksDisposerOrderIndependent(t *testing.T) {
-	g := NewGoHooks()
-	var ran []string
-	d1 := g.AddPreTool(func(string, map[string]any) (ToolDecision, string) {
-		ran = append(ran, "one")
-		return DecisionNone, ""
-	})
-	d2 := g.AddPreTool(func(string, map[string]any) (ToolDecision, string) {
-		ran = append(ran, "two")
-		return DecisionNone, ""
-	})
-	// Dispose the first registration out of order: the remaining hook must
-	// still run and still be removable afterwards.
-	d1()
-	g.RunPreTool("Any", nil)
-	if len(ran) != 1 || ran[0] != "two" {
-		t.Fatalf("expected only the remaining hook to run, got %v", ran)
-	}
-	d2()
-	ran = nil
-	g.RunPreTool("Any", nil)
-	if len(ran) != 0 {
-		t.Fatalf("remaining hook should be removable, got %v", ran)
-	}
-}
-
-// ---------- Event bus ----------
-
-func TestBusSubscribeEmitAndDispose(t *testing.T) {
-	b := events.NewBus()
-	var got []string
-	dispose := b.Subscribe(events.TopicToolResult, func(topic events.Topic, p events.Payload) {
-		got = append(got, "first")
-	})
-	b.Subscribe(events.TopicToolResult, func(topic events.Topic, p events.Payload) {
-		got = append(got, "second")
-	})
-	b.Emit(events.TopicToolResult, nil)
-	if len(got) != 2 || got[0] != "first" || got[1] != "second" {
-		t.Fatalf("expected ordered delivery, got %v", got)
-	}
-	dispose()
-	got = nil
-	b.Emit(events.TopicToolResult, nil)
-	if len(got) != 1 || got[0] != "second" {
-		t.Fatalf("expected only the remaining subscriber, got %v", got)
-	}
-}
-
-func TestBusIsolatesPanics(t *testing.T) {
-	b := events.NewBus()
-	b.Subscribe(events.TopicToolResult, func(topic events.Topic, p events.Payload) {
-		panic("boom")
-	})
-	b.Subscribe(events.TopicToolResult, func(topic events.Topic, p events.Payload) {
-		// This must still run despite the panicking subscriber.
-		_ = topic
-	})
-	b.Emit(events.TopicToolResult, nil) // must not panic
-	if b.Subscribers(events.TopicToolResult) != 2 {
-		t.Fatal("subscribers should survive a panicking handler")
-	}
-}
-
-// ---------- Session callbacks ----------

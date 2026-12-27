@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -430,45 +429,6 @@ func TestChildHooksApplyToEachIndependentLaunch(t *testing.T) {
 	}
 	if got := strings.Count(string(data), "stop\n"); got != 4 {
 		t.Fatalf("SubagentStop count=%d, want 4", got)
-	}
-}
-
-func TestTaskChildInheritsFrozenGoPreToolDecision(t *testing.T) {
-	sentinel := filepath.Join(t.TempDir(), "child-go-hook-must-not-run")
-	p := &childRuntimeTestProvider{name: "child-go-hook-provider"}
-	var calls atomic.Int32
-	p.stream = func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
-		calls.Add(1)
-		for _, message := range req.Messages {
-			if message.Role == "tool" {
-				return llm.StreamResult{Text: "child completed with the inherited denial", FinishReason: "stop"}, nil
-			}
-		}
-		return llm.StreamResult{FinishReason: "tool_calls", ToolCalls: []llm.ToolCall{{
-			ID: "child-write", Type: "function", Function: llm.Function{
-				Name: "Write", Arguments: llm.ArgumentsJSON(fmt.Sprintf(`{"file_path":%q,"content":"must not write"}`, sentinel)),
-			},
-		}}}, nil
-	}
-	a, _ := newChildRuntimeTestAgent(t, p)
-	a.services.gohooks.AddPreTool(func(name string, _ map[string]any) (plugin.ToolDecision, string) {
-		if name == "Write" {
-			return plugin.DecisionDeny, "parent policy denies child writes"
-		}
-		return plugin.DecisionNone, ""
-	})
-	out, err := runTestChild(a, "inherit-parent-policy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "inherited denial") {
-		t.Fatalf("child output lost inherited denial: %q", out)
-	}
-	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("child bypassed inherited Go pre-tool denial: %v", err)
-	}
-	if calls.Load() < 2 {
-		t.Fatalf("provider calls=%d, want child tool call plus final response", calls.Load())
 	}
 }
 

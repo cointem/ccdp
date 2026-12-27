@@ -626,7 +626,7 @@ func TestReviewUsesTaskPolicyAndAdmission(t *testing.T) {
 	}
 	var taskAllowed map[string]bool
 	for _, purpose := range []string{childPurposeTask, childPurposeReview} {
-		cfg, opts, lease, catalog, hooks, err := parent.services.supervisor.prepare(parent, purpose, "")
+		cfg, opts, lease, catalog, err := parent.services.supervisor.prepare(parent, purpose, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -642,7 +642,7 @@ func TestReviewUsesTaskPolicyAndAdmission(t *testing.T) {
 		if cfg.Workspace != workspace || opts.NonInteractive || opts.ReadOnlyWorkspace {
 			t.Fatalf("%s changed workspace or interaction policy", purpose)
 		}
-		child, err := (childFactory{config: cfg, options: opts, tools: catalog, preHooks: hooks}).openAgent(context.Background())
+		child, err := (childFactory{config: cfg, options: opts, tools: catalog}).openAgent(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"ccdp/internal/events"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
@@ -84,12 +83,6 @@ func (a *Agent) finishRequestAttempt(attempt requestAttempt, result llm.StreamRe
 		if err := attempt.goalOwner.accountGoalFinished(settled.manifest, settled.attempt, true); err != nil {
 			return err
 		}
-	}
-	if settled.applied && a.services.evbus != nil {
-		a.services.evbus.Emit(events.TopicUsageUpdated, events.UsageEvent{
-			InputTokens: settled.usage.InputTokens, OutputTokens: settled.usage.OutputTokens,
-			TurnCount: settled.usage.TurnCount,
-		})
 	}
 	return nil
 }

@@ -144,10 +144,8 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 			trustStore: cfg.TrustStore,
 			client:     host.primaryBinding.client,
 			registry:   host.registry,
-			gohooks:    plugin.NewGoHooks(),
 			mcp:        mcp.NewManager(),
 			perms:      cfg.PermManager(),
-			evbus:      host.bus,
 			models:     host.models,
 			cfg:        cfg,
 		},
@@ -197,7 +195,6 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 		return nil, err
 	}
 	a.constructionComplete = true
-	a.startCatalogNotifications()
 	a.startMemoryHistoryWorker()
 	return a, nil
 }
@@ -468,7 +465,6 @@ func resumeWithOptions(cfg *config.Config, snap *archive.Snapshot, opts Options)
 	// the restored trace.
 	a.syncHookContext()
 	a.restoreDiscoveredFromStore()
-	a.emitSessionLifecycle(true)
 	return a, nil
 }
 

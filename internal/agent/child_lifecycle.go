@@ -11,7 +11,6 @@ import (
 	"ccdp/internal/hooks"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -31,7 +30,6 @@ type childFactory struct {
 	history       []messages.Message
 	historySource historyArtifactSource
 	tools         *tools.Lease
-	preHooks      []plugin.PreToolHook
 	recoveryID    string
 }
 
@@ -57,7 +55,6 @@ func (f childFactory) openAgent(ctx context.Context) (*Agent, error) {
 		}
 	}
 	child.inheritBorrowedTools(f.tools)
-	child.inheritBorrowedPreHooks(f.preHooks)
 	return child, nil
 }
 
@@ -134,7 +131,7 @@ type childParent interface {
 	childResultCapture() supervision.ResultCapture
 	childResultBudget() int
 	childSlotsForRun(purpose string) *childSlots
-	prepareChild(string, string) (config.Config, Options, *mcp.StepLease, *tools.Lease, []plugin.PreToolHook, error)
+	prepareChild(string, string) (config.Config, Options, *mcp.StepLease, *tools.Lease, error)
 	runChildHook(context.Context, bool, string)
 	runReviewWith(context.Context, protocol.Command, reviewExecutor) (string, protocol.ExecutionOutcome, error)
 	enqueueChildRecord(supervision.RunRecord) <-chan error

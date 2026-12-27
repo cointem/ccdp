@@ -13,7 +13,6 @@ import (
 	"ccdp/internal/fsops"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
 	"ccdp/internal/session/journal"
@@ -58,7 +57,6 @@ type managedRun struct {
 	opts                 Options
 	lease                *mcp.StepLease
 	toolLease            *tools.Lease
-	preHooks             []plugin.PreToolHook
 	final                protocol.SessionView
 	memory               []session.Record
 	memoryBlobs          journal.ArtifactAccess
@@ -277,34 +275,30 @@ func (a *Agent) WaitChildren(ctx context.Context) error {
 	}
 }
 
-func (parent *Agent) prepareChild(purpose, system string) (config.Config, Options, *mcp.StepLease, *tools.Lease, []plugin.PreToolHook, error) {
+func (parent *Agent) prepareChild(purpose, system string) (config.Config, Options, *mcp.StepLease, *tools.Lease, error) {
 	parent.settingsCommitMu.Lock()
 	defer parent.settingsCommitMu.Unlock()
 	cfg, opts, err := childOptionsFromParent(parent, purpose)
 	if err != nil {
-		return cfg, opts, nil, nil, nil, err
+		return cfg, opts, nil, nil, err
 	}
 	parent.mu.Lock()
 	var lease *mcp.StepLease
 	var catalog *tools.Lease
-	var hooks []plugin.PreToolHook
 	expired := false
 	if step := parent.children.childStep; step != nil && parent.turn.busy && step.turn == parent.sequences.turnSeq {
 		lease = step.mcpLease.Retain()
 		expired = step.mcpLease != nil && lease == nil
 		catalog = step.toolLease
-		hooks = append(hooks, step.preHooks...)
 	} else if parent.services.mcp != nil {
 		lease = parent.services.mcp.AcquireStep(parent.services.registry)
 		catalog = lease.Tools
-		hooks = parent.services.gohooks.SnapshotPreTool()
 	} else {
 		catalog = parent.services.registry.Acquire()
-		hooks = parent.services.gohooks.SnapshotPreTool()
 	}
 	parent.mu.Unlock()
 	if expired {
-		return cfg, opts, nil, nil, nil, errors.New("parent step lease ended while preparing child; retry at the next safe boundary")
+		return cfg, opts, nil, nil, errors.New("parent step lease ended while preparing child; retry at the next safe boundary")
 	}
 	if lease != nil {
 		catalog = lease.Tools
@@ -317,18 +311,18 @@ func (parent *Agent) prepareChild(purpose, system string) (config.Config, Option
 	}
 	cfg.SystemPrompt = system
 	opts.goalOwner, opts.goalOwnerID = parent.goalAccount()
-	return cfg, opts, lease, catalog, hooks, nil
+	return cfg, opts, lease, catalog, nil
 }
 
-func (s *SessionSupervisor) prepare(parent childParent, purpose, system string) (config.Config, Options, *mcp.StepLease, *tools.Lease, []plugin.PreToolHook, error) {
-	cfg, opts, lease, catalog, hooks, err := parent.prepareChild(purpose, system)
+func (s *SessionSupervisor) prepare(parent childParent, purpose, system string) (config.Config, Options, *mcp.StepLease, *tools.Lease, error) {
+	cfg, opts, lease, catalog, err := parent.prepareChild(purpose, system)
 	if err != nil {
-		return cfg, opts, lease, catalog, hooks, err
+		return cfg, opts, lease, catalog, err
 	}
 	opts.Supervisor = s
 	opts.RootContext = s.root.rootContext()
 	opts.NonInteractive = !s.directory.Interactive() || purpose == childPurposeGuardian
-	return cfg, opts, lease, catalog, hooks, nil
+	return cfg, opts, lease, catalog, nil
 }
 
 func (s *SessionSupervisor) launch(parent *Agent, ctx context.Context, task childTask, purpose string, callID string) (*managedRun, error) {
@@ -353,7 +347,7 @@ func (s *SessionSupervisor) launchWithReview(parent *Agent, ctx context.Context,
 	if strings.TrimSpace(task.Description) == "" {
 		return nil, errors.New("child: description is required")
 	}
-	cfg, opts, lease, catalog, hooks, err := s.prepare(parent, purpose, task.SystemPrompt)
+	cfg, opts, lease, catalog, err := s.prepare(parent, purpose, task.SystemPrompt)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +397,7 @@ func (s *SessionSupervisor) launchWithReview(parent *Agent, ctx context.Context,
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &managedRun{workspaceLease: workspaceLease, reviewCommand: review, fact: session.ChildRunRecorded{Version: 1, Child: row, SystemPrompt: cfg.SystemPrompt},
-		parent: parent, cfg: cfg, opts: opts, lease: lease, toolLease: catalog, preHooks: hooks, cancel: cancel, done: make(chan struct{})}
+		parent: parent, cfg: cfg, opts: opts, lease: lease, toolLease: catalog, cancel: cancel, done: make(chan struct{})}
 	bindChildGoal(&r.fact, opts)
 	if err := s.reserveRun(r, nil); err != nil {
 		cancel()

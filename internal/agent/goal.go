@@ -442,7 +442,7 @@ func (a *Agent) recordGoalToolResults(calls []messages.ToolCall, results []tooli
 			a.conversation.goalExecFailureTurns = 0
 			continue
 		}
-		if name == "Bash" || name == "ExecuteCode" {
+		if name == "Bash" || name == "RunCode" {
 			a.conversation.goalTurnFailedExec = true
 		}
 	}

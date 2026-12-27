@@ -216,18 +216,32 @@ func TestQuarantinedWorkspaceAllowsChatAndIndependentWorkspace(t *testing.T) {
 	}
 }
 
+type interruptOnSecondWriteTool struct {
+	inner tools.Tool
+	agent *Agent
+	count int
+}
+
+func (w *interruptOnSecondWriteTool) Name() string               { return w.inner.Name() }
+func (w *interruptOnSecondWriteTool) Description() string        { return w.inner.Description() }
+func (w *interruptOnSecondWriteTool) Parameters() map[string]any { return w.inner.Parameters() }
+func (w *interruptOnSecondWriteTool) Execute(ctx *tools.Context, args map[string]any) (tools.Result, error) {
+	w.count++
+	if w.count == 2 {
+		w.agent.interrupt()
+		return tools.Result{}, ctx.Err()
+	}
+	return w.inner.Execute(ctx, args)
+}
+
 func TestReviewCancelledSecondWriteHasNoSideEffect(t *testing.T) {
 	a, ev := newTestAgent(t, &fakeLLM{script: []string{"tool:Write|file_path=first.txt;content=first", "tool:Write|file_path=late.txt;content=after-stop", "text:done"}})
-	n := 0
-	a.services.gohooks.AddPreTool(func(name string, args map[string]any) (plugin.ToolDecision, string) {
-		if name == "Write" {
-			n++
-			if n == 2 {
-				a.interrupt()
-			}
-		}
-		return plugin.DecisionAllow, "allowed"
-	})
+	a.services.perms.SetPolicy(permissions.Policy{AlwaysAllow: []string{"Write"}})
+	orig, ok := a.services.registry.Get("Write")
+	if !ok {
+		t.Fatal("Write tool missing")
+	}
+	a.services.registry.Register(&interruptOnSecondWriteTool{inner: orig, agent: a})
 	go a.Run()
 	submitTestInput(t, a, "write files")
 	drainUntil(t, ev, 5*time.Second, func(e protocol.EventView) bool { return e.Kind == protocol.EventTurnDone })
@@ -572,7 +586,7 @@ func TestChildRoleAndWorkspacePreserveSessionDirectoryGrant(t *testing.T) {
 func TestInteractiveChildCanRequestMissingDirectoryCapability(t *testing.T) {
 	parent := capabilityTestAgent(t)
 	parent.SetChildInteraction(true)
-	cfg, opts, lease, _, _, err := parent.services.supervisor.prepare(parent, childPurposeTask, "")
+	cfg, opts, lease, _, err := parent.services.supervisor.prepare(parent, childPurposeTask, "")
 	if err != nil {
 		t.Fatal(err)
 	}

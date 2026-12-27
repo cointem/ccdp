@@ -11,7 +11,6 @@ import (
 
 	"ccdp/internal/codemode"
 	"ccdp/internal/config"
-	"ccdp/internal/events"
 	processExecution "ccdp/internal/execution"
 	"ccdp/internal/fsops"
 	"ccdp/internal/hooks"
@@ -154,7 +153,6 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 		}
 		return result
 	}
-	a.services.evbus.Emit(events.TopicToolPreExecute, events.ToolEvent{ToolName: tc.Name, Args: tc.Arguments, Status: "running"})
 	started := toolEvent(tc, "running", "")
 	started.Kind = protocol.EventToolStarted
 	a.emit(started)
@@ -251,7 +249,6 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 		}
 		result := finishToolOutput(raw, true)
 		a.emit(toolEvent(tc, "error", result.Output))
-		a.services.evbus.Emit(events.TopicToolPostExecute, events.ToolEvent{ToolName: tc.Name, Args: tc.Arguments, Status: "error", Error: err.Error()})
 		// PostToolUseFailure hooks observe the failure (non-blocking).
 		a.runHookWithJournal(turnCtx, hooks.EventPostToolUseFailure, func(hctx context.Context) hooks.Output {
 			return a.services.hooks.PostToolUseFailure(hctx, tc.Name, tc.Arguments, err.Error())
@@ -274,14 +271,6 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 			}
 		}
 	}
-	// In-process Go post hooks run alongside.
-	if extra := a.services.gohooks.RunPostTool(tc.Name, tc.Arguments, out); extra != "" {
-		if codeResult != nil {
-			codeResult.Note = strings.TrimSpace(codeResult.Note + "\n" + extra)
-		} else {
-			out += extra
-		}
-	}
 	result := finishToolOutput(out, false)
 	if result.IsError {
 		a.emit(toolEvent(tc, "error", result.Output))
@@ -289,8 +278,6 @@ func (a *Agent) runToolWithJournalPolicy(tc messages.ToolCall, tool tools.Tool, 
 	}
 
 	a.emit(toolEvent(tc, "success", result.Output))
-	a.services.evbus.Emit(events.TopicToolPostExecute, events.ToolEvent{ToolName: tc.Name, Args: tc.Arguments, Status: "success", Output: result.Output})
-	a.services.evbus.Emit(events.TopicToolResult, events.ToolEvent{ToolName: tc.Name, Args: tc.Arguments, Status: "success", Output: result.Output})
 	return result
 }
 

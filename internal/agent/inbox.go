@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"ccdp/internal/events"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
@@ -21,9 +20,8 @@ type turnInput struct {
 	CreatedAt                  time.Time
 	ImageAttachments           []messages.ImageAttachment
 	ImagesFrozen               bool
-	goalContinuation           bool
-	historyAppended            bool
-	historyNotificationPending bool
+	goalContinuation bool
+	historyAppended  bool
 }
 
 func newTurnInput(id protocol.InputID, text string, strategy protocol.InputStrategy, createdAt time.Time) turnInput {
@@ -157,16 +155,7 @@ func (a *Agent) claimPendingInputAndAppend(turnID string, strategy protocol.Inpu
 	return a.claimInputFromWorker(turnID, strategy)
 }
 
-// deferNotification lets owner handoff freeze the notification into turnInput;
-// arbitrary extension callbacks run on the turn worker, outside owner dispatch.
 func (a *Agent) claimPendingInput(turnID string, strategy protocol.InputStrategy, deferNotification bool) (input turnInput, delivered bool, err error) {
-	var messageToEmit *messages.Message
-	defer func() {
-		if messageToEmit != nil && !deferNotification {
-			a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(messageToEmit.Role), Content: messageToEmit.Content})
-		}
-	}()
-
 	a.mu.Lock()
 	if len(a.conversation.durable.PendingInputViews()) == 0 {
 		a.mu.Unlock()
@@ -216,12 +205,9 @@ func (a *Agent) claimPendingInput(turnID string, strategy protocol.InputStrategy
 	}
 
 	a.mu.Lock()
-	message := input.message()
-	messageToEmit = &message
 	delete(a.inbox.inputAttachments, input.ID)
 	a.mu.Unlock()
 	input.historyAppended = true
-	input.historyNotificationPending = deferNotification && messageToEmit != nil
 	return input, true, nil
 }
 

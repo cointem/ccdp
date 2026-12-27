@@ -11,7 +11,6 @@ import (
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
@@ -70,14 +69,6 @@ func (c *toolAuthority) Admit() (tooling.Admission, *tooling.Result) {
 		return fail("permission denied: " + err.Error())
 	}
 	return tooling.Admission{ConfiguredAllow: allow, NeedsCapabilities: len(c.capabilities) > 0}, nil
-}
-func (c *toolAuthority) GoPreHook() (plugin.ToolDecision, string) {
-	decision, reason := c.agent.services.gohooks.RunPreTool(c.call.Name, c.call.Arguments)
-	c.hookAsk = c.hookAsk || decision == plugin.DecisionAsk
-	if decision == plugin.DecisionDeny {
-		c.decisionSource = "hook"
-	}
-	return decision, reason
 }
 func (c *toolAuthority) ShellPreHook() hooks.Output {
 	ctx := c.journal.context

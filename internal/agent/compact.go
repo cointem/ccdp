@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"ccdp/internal/compaction"
-	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
@@ -238,7 +237,6 @@ func (a *Agent) commitCompactionWithOutputs(hctx context.Context, head []message
 
 	a.emit(protocol.EventView{Kind: protocol.EventStateChanged})
 	a.emitStatus("context compacted (kept last %d messages)", keep)
-	a.services.evbus.Emit(events.TopicCompacted, events.MessageEvent{Role: "system", Content: summary})
 	a.runHookWithJournal(hctx, hooks.EventPostCompact, func(hookCtx context.Context) hooks.Output {
 		return a.services.hooks.PostCompact(hookCtx)
 	})

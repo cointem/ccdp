@@ -11,7 +11,6 @@ import (
 
 	"ccdp/internal/codemode"
 	"ccdp/internal/config"
-	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/mcp"
 	"ccdp/internal/permissions"
@@ -247,7 +246,6 @@ func validateResumeSession(cfg *config.Config, initial *archive.Snapshot) error 
 // extensionRegistries aggregates the domain registries and the
 // primary/fallback provider bindings produced before the Agent literal exists.
 type extensionRegistries struct {
-	bus      *events.Bus
 	registry *tools.Registry
 	models   *plugin.ModelRegistry
 	// primaryBinding is always resolved; fallbackBinding is the zero binding when
@@ -258,7 +256,6 @@ type extensionRegistries struct {
 
 // buildExtensionRegistries registers built-ins and resolves provider bindings.
 func buildExtensionRegistries(cfg *config.Config, opts Options, rootCancel context.CancelFunc) (*extensionRegistries, error) {
-	bus := events.NewBus()
 	registry := tools.NewRegistry()
 	models := plugin.NewModelRegistry()
 	if opts.ProviderRegistry != nil {
@@ -270,9 +267,6 @@ func buildExtensionRegistries(cfg *config.Config, opts Options, rootCancel conte
 		return nil, resolveErr
 	}
 	client := primaryBinding.client
-	registry.SetChangeListener(func() {
-		bus.Emit(events.TopicToolChange, events.ToolEvent{ToolName: ""})
-	})
 	tools.RegisterBuiltins(registry, cfg.WebToolsEnabled())
 	if len(cfg.LanguageServers) == 0 {
 		registry.Unregister("builtin", "CodeNavigate")
@@ -292,7 +286,6 @@ func buildExtensionRegistries(cfg *config.Config, opts Options, rootCancel conte
 		fallbackBinding, _ = providerBinding(*cfg, models, cfg.FallbackModel, 1)
 	}
 	return &extensionRegistries{
-		bus:             bus,
 		registry:        registry,
 		models:          models,
 		primaryBinding:  primaryBinding,
@@ -428,46 +421,5 @@ func (a *Agent) openTraceAndSupervisor(opts Options) error {
 			a.emitStatus("token usage recovery incomplete: %v", err)
 		}
 	}
-	a.emitSessionLifecycle(false)
 	return a.rootContext().Err()
-}
-
-// emitSessionLifecycle publishes session events to observers.
-func (a *Agent) emitSessionLifecycle(resumed bool) {
-	if resumed {
-		a.services.evbus.Emit(events.TopicSessionResumed, events.SessionEvent{ID: a.conversation.sessionID})
-		return
-	}
-	a.services.evbus.Emit(events.TopicSessionCreated, events.SessionEvent{ID: a.conversation.sessionID, Workspace: a.services.cfg.Workspace})
-}
-
-// Catalog notifications carry no state: observers reread the versioned catalog.
-// Coalescing them in one session-owned worker keeps plugin callbacks outside
-// the owner and MCP/registry publication locks. Cancellation joins this worker
-// before disposing the plugin host.
-func (a *Agent) startCatalogNotifications() {
-	changes := make(chan struct{}, 1)
-	done := make(chan struct{})
-	a.catalogNotificationsDone = done
-	a.services.registry.SetChangeListener(func() {
-		select {
-		case changes <- struct{}{}:
-		default:
-		}
-	})
-	ctx, bus := a.lifecycle.rootCtx, a.services.evbus
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-changes:
-				if ctx.Err() != nil {
-					return
-				}
-				bus.Emit(events.TopicToolChange, events.ToolEvent{})
-			}
-		}
-	}()
 }

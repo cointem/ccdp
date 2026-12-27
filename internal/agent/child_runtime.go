@@ -100,11 +100,8 @@ type childStepSnapshot struct {
 	// Tools are immutable. The supervisor retains this exact MCP generation
 	// independently so notify children can outlive the parent step.
 	toolLease *tools.Lease
-	// preHooks is a frozen copy of trusted in-process pre-tool decisions. The
-	// child receives callbacks, never the mutable parent registry.
-	preHooks []plugin.PreToolHook
-	turn     uint64
-	revision uint64
+	turn      uint64
+	revision  uint64
 }
 
 // childSlots keeps a stable identity across settings reloads. Shrinking does
@@ -332,21 +329,6 @@ func parentTurnContext(a *Agent) context.Context {
 		return context.Background()
 	}
 	return ctx
-}
-
-// inheritBorrowedPreHooks installs a frozen copy of parent pre-tool decisions
-// in the child-owned GoHooks registry. ChildToolGate still runs before these
-// callbacks, so an inherited callback can deny/ask but cannot relax guardian
-// or non-interactive hard policy.
-func (a *Agent) inheritBorrowedPreHooks(preHooks []plugin.PreToolHook) {
-	if a == nil || a.children.childState == nil || len(preHooks) == 0 || a.services.gohooks == nil {
-		return
-	}
-	for _, hook := range preHooks {
-		if hook != nil {
-			a.services.gohooks.AddPreTool(hook)
-		}
-	}
 }
 
 // inheritBorrowedTools copies only implementations absent from the child's

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"ccdp/internal/compaction"
-	"ccdp/internal/events"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
@@ -277,10 +276,6 @@ func (a *Agent) runStep(ctx context.Context, prepared preparedStep, continueCoun
 	}
 	if toolErr == nil {
 		a.recordGoalToolResults(calls, results)
-		for i, result := range results {
-			message := messages.NewToolResult(calls[i], result.Output, result.IsError)
-			a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(message.Role), Content: message.Content})
-		}
 	}
 	for _, event := range deferredEvents {
 		a.emit(event)

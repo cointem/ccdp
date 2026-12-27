@@ -64,7 +64,7 @@ func (s *SessionSupervisor) execute(r *managedRun, ctx context.Context, text str
 			factory := childFactory{
 				config: cloneConfig(&r.cfg), options: r.opts, initial: initial,
 				history: r.forkHistory, historySource: r.parent,
-				tools: r.toolLease, preHooks: r.preHooks,
+				tools:      r.toolLease,
 				recoveryID: string(r.fact.Child.Run.ID) + "-recovery",
 			}
 			child, err = factory.openAgent(ctx)
@@ -151,7 +151,6 @@ func (s *SessionSupervisor) execute(r *managedRun, ctx context.Context, text str
 	r.initialInput = nil
 	r.opts = Options{}
 	r.toolLease = nil
-	r.preHooks = nil
 	r.cfg = config.Config{}
 	r.lease = nil
 	r.mu.Unlock()

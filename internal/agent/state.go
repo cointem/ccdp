@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"ccdp/internal/config"
-	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/jsonvalue"
 	"ccdp/internal/llm"
@@ -173,9 +172,7 @@ type sessionServices struct {
 	perms           *permissions.Manager
 	hooks           *hooks.Manager
 	sandbox         *sandbox.Sandbox
-	evbus           *events.Bus
 	models          *plugin.ModelRegistry
-	gohooks         *plugin.GoHooks
 	mcp             *mcp.Manager
 	skills          *skills.Store
 	coding          *codingState

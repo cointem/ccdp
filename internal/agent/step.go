@@ -157,15 +157,9 @@ func (a *Agent) captureStepRuntime() (stepRuntime, *tools.Lease) {
 		models:        frozenModels,
 		registryNames: append([]string(nil), registryNames...),
 		toolLease:     lease,
-		preHooks: func() []plugin.PreToolHook {
-			if a.services.gohooks == nil {
-				return nil
-			}
-			return a.services.gohooks.SnapshotPreTool()
-		}(),
-		turn:     step.turn,
-		step:     step.step,
-		revision: step.settingsRev,
+		turn:          step.turn,
+		step:          step.step,
+		revision:      step.settingsRev,
 	}
 	a.conversation.modelSwitchMsg = ""
 	a.turnMemory.interruptNote = false

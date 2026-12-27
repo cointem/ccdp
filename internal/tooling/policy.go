@@ -5,7 +5,6 @@ import (
 
 	"ccdp/internal/hooks"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 )
 
 // Authority is scoped to one frozen invocation. The session keeps hard
@@ -13,7 +12,6 @@ import (
 // policy ordering. An allow decision never bypasses another policy's denial.
 type Authority interface {
 	Admit() (Admission, *Result)
-	GoPreHook() (plugin.ToolDecision, string)
 	ShellPreHook() hooks.Output
 	CheckPermission() (permissions.Decision, string)
 	Approve(reason string, resourcesOnly bool) bool
@@ -34,21 +32,6 @@ func (e Executor) Run(a Authority) Result {
 	}
 	hookAllow := false
 	var asks []string
-	decision, reason := a.GoPreHook()
-	switch decision {
-	case plugin.DecisionDeny:
-		if reason == "" {
-			reason = "blocked by Go pre-tool hook"
-		}
-		return deny("blocked by hook: "+reason, reason)
-	case plugin.DecisionAsk:
-		if reason == "" {
-			reason = "Go hook requests approval"
-		}
-		asks = append(asks, reason)
-	case plugin.DecisionAllow:
-		hookAllow = true
-	}
 	output := a.ShellPreHook()
 	if output.Continue != nil && !*output.Continue {
 		reason := output.Reason

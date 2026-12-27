@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
@@ -88,9 +87,6 @@ func (a *Agent) runTurn(input turnInput) {
 	defer a.turnFinished()
 	text := input.Text
 	userMessage := input.message()
-	if input.historyNotificationPending {
-		a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(userMessage.Role), Content: userMessage.Content})
-	}
 	// Turn lifecycle facts are admitted before hooks, history publication, or
 	// any provider/tool side effect. The first model step is reserved here; a
 	// later beginStep uses the same monotonically increasing sequence.

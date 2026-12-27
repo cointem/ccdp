@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"ccdp/internal/events"
 	"ccdp/internal/hooks"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
@@ -42,10 +41,9 @@ type Agent struct {
 	publications       watchState
 	children           childRuntimeBindings
 
-	constructionComplete     bool   // immutable once the constructor returns
-	configuredModel          string // launch model, independent of the active selection
-	catalogNotificationsDone <-chan struct{}
-	memorySessions           *memorySessionCatalog
+	constructionComplete   bool   // immutable once the constructor returns
+	configuredModel        string // launch model, independent of the active selection
+	memorySessions         *memorySessionCatalog
 	memoryHistoryDone        chan struct{}
 	memoryHistoryCancel      context.CancelFunc
 	memoryHistoryAutomatic   bool
@@ -217,10 +215,6 @@ func (a *Agent) finishClose() {
 	// into an unbounded wait or make the later owner releases unreachable.
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cleanupCancel()
-	if a.catalogNotificationsDone != nil {
-		<-a.catalogNotificationsDone
-	}
-	a.services.evbus.Emit(events.TopicSessionDisposed, events.SessionEvent{ID: a.conversation.sessionID})
 	if hookOut := a.runHookWithJournal(cleanupCtx, hooks.EventSessionEnd, func(hookCtx context.Context) hooks.Output {
 		return a.services.hooks.SessionEnd(hookCtx)
 	}); hookOut.Decision == hooks.DecisionDeny || hookOut.Decision == hooks.DecisionBlock {

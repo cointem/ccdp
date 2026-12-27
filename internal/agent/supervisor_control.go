@@ -303,7 +303,7 @@ func (s *SessionSupervisor) continueRun(ctx context.Context, r *managedRun, c pr
 		r.fact.UsageAccounted = true
 	}
 	r.mu.Unlock()
-	cfg, opts, lease, catalog, hooks, err := s.prepare(r.parent, row.Purpose, system)
+	cfg, opts, lease, catalog, err := s.prepare(r.parent, row.Purpose, system)
 	if err != nil {
 		return row.Run, err
 	}
@@ -362,7 +362,7 @@ func (s *SessionSupervisor) continueRun(ctx context.Context, r *managedRun, c pr
 	if row.Purpose == childPurposeReview {
 		row.Run.WaitPolicy = "observe"
 	}
-	next := &managedRun{workspaceLease: workspaceLease, initialInput: c.Input, initialCommandID: c.ID, fact: session.ChildRunRecorded{Version: 1, Child: row, SystemPrompt: system, CommandID: string(c.ID), CommandDigest: commandDigest}, parent: r.parent, cfg: cfg, opts: opts, lease: lease, toolLease: catalog, preHooks: hooks, cancel: cancel, done: make(chan struct{})}
+	next := &managedRun{workspaceLease: workspaceLease, initialInput: c.Input, initialCommandID: c.ID, fact: session.ChildRunRecorded{Version: 1, Child: row, SystemPrompt: system, CommandID: string(c.ID), CommandDigest: commandDigest}, parent: r.parent, cfg: cfg, opts: opts, lease: lease, toolLease: catalog, cancel: cancel, done: make(chan struct{})}
 	bindChildGoal(&next.fact, opts)
 	next.fact.UsageBaseline = baseline
 	if err := s.reserveRun(next, r); err != nil {

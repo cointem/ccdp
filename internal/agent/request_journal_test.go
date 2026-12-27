@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"ccdp/internal/config"
-	"ccdp/internal/events"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
@@ -310,32 +309,6 @@ func TestRequestJournalUsesFrozenMetadataThroughSettlement(t *testing.T) {
 	a.mu.Unlock()
 	if baseline.promptTokens != 2 || baseline.historyLen != 19 {
 		t.Fatalf("finish used live history baseline: %+v", baseline)
-	}
-}
-
-func TestRequestJournalUsageSubscriberCanPersist(t *testing.T) {
-	a, _, _ := newJournalAgent(t, false)
-	called := false
-	var saveErr error
-	a.services.evbus.Subscribe(events.TopicUsageUpdated, func(events.Topic, events.Payload) {
-		called = true
-		a.mu.Lock()
-		settings, revision := a.sessionSettingsLocked(), a.sequences.settingsRev
-		a.mu.Unlock()
-		saveErr = a.persistSettingsFact(settings, revision)
-	})
-	attempt, err := a.recordPreparedRequest(context.Background(), "main", "provider-a", "https://example.test/v1", journalRequest(), testRequestMetadata(a))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.finishRequestAttempt(attempt, llm.StreamResult{PromptTokens: 1, CompletionTok: 1}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if !called {
-		t.Fatal("usage subscriber was not called")
-	}
-	if saveErr != nil {
-		t.Fatalf("usage subscriber could not re-enter persistence: %v", saveErr)
 	}
 }
 

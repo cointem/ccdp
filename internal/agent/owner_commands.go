@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"ccdp/internal/events"
 	"ccdp/internal/messages"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session"
@@ -242,7 +241,6 @@ func (a *Agent) applySubmitInput(cmd protocol.Command) protocol.Receipt {
 	turnInput.ImageAttachments = messages.CloneImageAttachments(attachments)
 	turnInput.ImagesFrozen = true
 	turnInput.historyAppended = true
-	turnInput.historyNotificationPending = true
 	a.startTurnInput(turnInput)
 	r := a.receipt(cmd, protocol.ReceiptScheduled, protocol.OperationID(cmd.ID), nil)
 	a.rememberSeenInput(inputID, inputDigest, r)
@@ -378,18 +376,7 @@ func (a *Agent) appendHistoryFromWorker(stepID string, msgs []messages.Message) 
 		return session.ErrClosed
 	}
 
-	if err != nil {
-		return err
-	}
-	// Extension callbacks may Submit or Save, so their caller stays outside the
-	// state loop and all journal critical sections.
-	for _, message := range msgs {
-		if message.InternalSource != "" {
-			continue
-		}
-		a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(message.Role), Content: message.Content})
-	}
-	return nil
+	return err
 }
 
 func (a *Agent) claimInputFromWorker(turnID string, strategy protocol.InputStrategy) (turnInput, bool, error) {
@@ -402,11 +389,6 @@ func (a *Agent) claimInputFromWorker(turnID string, strategy protocol.InputStrat
 	}
 	select {
 	case outcome := <-request.result:
-		if outcome.input.historyNotificationPending {
-			message := outcome.input.message()
-			a.services.evbus.Emit(events.TopicMessageAdded, events.MessageEvent{Role: string(message.Role), Content: message.Content})
-			outcome.input.historyNotificationPending = false
-		}
 		return outcome.input, outcome.delivered, outcome.err
 	case <-a.owner.done:
 		return turnInput{}, false, session.ErrClosed

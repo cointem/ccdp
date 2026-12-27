@@ -13,6 +13,7 @@ import (
 
 	"ccdp/internal/codemode"
 	"ccdp/internal/config"
+	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
@@ -305,12 +306,10 @@ func TestCodeResultProjectionPreservesExecution(t *testing.T) {
 
 func TestCodeResultIncludesHookContext(t *testing.T) {
 	a, _, events := codeAgent(t, `text(1)`, nil)
-	a.services.gohooks.AddPostTool(func(name string, _ map[string]any, _ string) string {
-		if name == "RunCode" {
-			return "hook context"
-		}
-		return ""
-	})
+	a.services.hooks.Update(hooks.Config{hooks.EventPostToolUse: []hooks.HookSpec{{
+		Matcher: "RunCode",
+		Command: `printf '%s' '{"additionalContext":"hook context"}'`,
+	}}})
 	finishCode(t, a, events)
 	for _, message := range a.History() {
 		if message.Role != messages.RoleTool {

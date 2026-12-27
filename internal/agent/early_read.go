@@ -84,7 +84,7 @@ func (a *Agent) earlyReadAllowed(revision uint64, name string) bool {
 	current := a.sequences.settingsRev == revision
 	a.mu.Unlock()
 	return current && !custom && a.children.childState == nil && a.toolExecutionError() == nil &&
-		!a.services.hooks.Has(hooks.EventPreToolUse) && len(a.services.gohooks.SnapshotPreTool()) == 0
+		!a.services.hooks.Has(hooks.EventPreToolUse)
 }
 
 func (r *earlyRead) run(ctx context.Context, a *Agent, step stepRuntime, tool tools.Tool) {

@@ -22,7 +22,6 @@ import (
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
-	"ccdp/internal/plugin"
 	"ccdp/internal/protocol"
 	"ccdp/internal/session/archive"
 	"ccdp/internal/tools"
@@ -70,20 +69,18 @@ func TestShadowReadRequiresApprovalAndUsesUnknownCapability(t *testing.T) {
 
 func TestToolHooksMergeBeforeSingleApproval(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		customAllow   bool
-		goDecision    plugin.ToolDecision
-		shellDecision hooks.Decision
-		wantApproval  bool
-		wantDenied    bool
+		name           string
+		customAllow    bool
+		shellDecisions []hooks.Decision
+		wantApproval   bool
+		wantDenied     bool
 	}{
-		{"go-allow-shell-deny", false, plugin.DecisionAllow, hooks.DecisionDeny, false, true},
-		{"custom-allow-go-deny", true, plugin.DecisionDeny, hooks.DecisionNone, false, true},
-		{"custom-allow-shell-deny", true, plugin.DecisionNone, hooks.DecisionDeny, false, true},
-		{"go-ask-shell-deny", false, plugin.DecisionAsk, hooks.DecisionDeny, false, true},
-		{"go-ask-shell-allow", false, plugin.DecisionAsk, hooks.DecisionAllow, true, false},
-		{"go-allow-shell-ask", false, plugin.DecisionAllow, hooks.DecisionAsk, true, false},
-		{"two-asks", false, plugin.DecisionAsk, hooks.DecisionAsk, true, false},
+		{"allow-and-deny", false, []hooks.Decision{hooks.DecisionAllow, hooks.DecisionDeny}, false, true},
+		{"custom-allow-shell-deny", true, []hooks.Decision{hooks.DecisionDeny}, false, true},
+		{"ask-and-deny", false, []hooks.Decision{hooks.DecisionAsk, hooks.DecisionDeny}, false, true},
+		{"ask-and-allow", false, []hooks.Decision{hooks.DecisionAsk, hooks.DecisionAllow}, true, false},
+		{"allow-and-ask", false, []hooks.Decision{hooks.DecisionAllow, hooks.DecisionAsk}, true, false},
+		{"two-asks", false, []hooks.Decision{hooks.DecisionAsk, hooks.DecisionAsk}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := capabilityTestAgent(t)
@@ -93,9 +90,12 @@ func TestToolHooksMergeBeforeSingleApproval(t *testing.T) {
 			if tc.customAllow {
 				a.discovery.customPerms["Read"] = "allow"
 			}
-			a.services.gohooks.AddPreTool(func(string, map[string]any) (plugin.ToolDecision, string) { return tc.goDecision, "Go policy" })
-			if tc.shellDecision != "" {
-				a.services.hooks.Update(hooks.Config{hooks.EventPreToolUse: []hooks.HookSpec{{Command: fmt.Sprintf(`printf '%%s' '{"decision":"%s","reason":"shell policy"}'`, tc.shellDecision)}}})
+			var specs []hooks.HookSpec
+			for _, d := range tc.shellDecisions {
+				specs = append(specs, hooks.HookSpec{Command: fmt.Sprintf(`printf '%%s' '{"decision":"%s","reason":"shell policy"}'`, d)})
+			}
+			if len(specs) > 0 {
+				a.services.hooks.Update(hooks.Config{hooks.EventPreToolUse: specs})
 			}
 			events := watchTestEvents(t, a)
 			done := make(chan bool, 1)
