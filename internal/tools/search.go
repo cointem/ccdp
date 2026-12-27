@@ -42,10 +42,9 @@ func (t *GlobTool) Parameters() map[string]any {
 }
 
 func (*GlobTool) Execute(ctx *Context, args map[string]any) (Result, error) {
-	return executeFileWorker(ctx, "Glob", args)
+	return executeFileTool(ctx, "Glob", args, executeGlob)
 }
 
-// executeGlob runs only inside the fixed file worker.
 func executeGlob(ctx *Context, args map[string]any) (Result, error) {
 	return executeText(ctx, args, func(ctx *Context) (string, error) {
 		if err := ctx.checkResources(); err != nil {
@@ -452,10 +451,9 @@ func (t *LSTool) Parameters() map[string]any {
 }
 
 func (*LSTool) Execute(ctx *Context, args map[string]any) (Result, error) {
-	return executeFileWorker(ctx, "LS", args)
+	return executeFileTool(ctx, "LS", args, executeLS)
 }
 
-// executeLS runs only inside the fixed file worker.
 func executeLS(ctx *Context, args map[string]any) (Result, error) {
 	return executeText(ctx, args, func(ctx *Context) (string, error) {
 		if err := ctx.checkResources(); err != nil {

@@ -54,16 +54,13 @@ func (a *Agent) applySettingsCommand(cmd protocol.Command, mutate settingsMutato
 	// widening changes can safely govern future calls without invalidating older,
 	// more restrictive children.
 	a.mu.Lock()
-	sandboxChanged := target.NetworkAccess != a.services.cfg.NetworkAccess || target.LocalDevelopmentNetwork != a.services.cfg.LocalDevelopmentNetwork ||
-		!equalStringSlice(target.AdditionalDirectories, a.services.cfg.AdditionalDirectories) ||
+	sandboxChanged := !equalStringSlice(target.AdditionalDirectories, a.services.cfg.AdditionalDirectories) ||
 		!equalStringSlice(target.AdditionalReadOnlyDirectories, a.services.cfg.AdditionalReadOnlyDirectories) ||
 		!equalStringSlice(target.DisallowedDirectories, a.services.cfg.DisallowedDirectories)
 	a.mu.Unlock()
 	sandboxTightened := false
 	if sandboxChanged && oldSandbox != nil {
 		nextConfig := cloneConfig(&oldConfig)
-		nextConfig.NetworkAccess = target.NetworkAccess
-		nextConfig.LocalDevelopmentNetwork = target.LocalDevelopmentNetwork
 		nextConfig.AdditionalDirectories = cloneStringSlice(target.AdditionalDirectories)
 		nextConfig.AdditionalReadOnlyDirectories = cloneStringSlice(target.AdditionalReadOnlyDirectories)
 		nextConfig.DisallowedDirectories = cloneStringSlice(target.DisallowedDirectories)
@@ -197,8 +194,7 @@ func (a *Agent) applySettingsSnapshot(target session.Settings, binding *modelBin
 	permModeChanged := target.PermissionPolicy != a.services.cfg.PermissionMode
 	allowChanged := !equalStringSlice(target.AlwaysAllow, a.services.cfg.AlwaysAllow)
 	denyChanged := !equalStringSlice(target.AlwaysDeny, a.services.cfg.AlwaysDeny)
-	sandboxChanged := target.NetworkAccess != a.services.cfg.NetworkAccess || target.LocalDevelopmentNetwork != a.services.cfg.LocalDevelopmentNetwork ||
-		!equalStringSlice(target.AdditionalDirectories, a.services.cfg.AdditionalDirectories) ||
+	sandboxChanged := !equalStringSlice(target.AdditionalDirectories, a.services.cfg.AdditionalDirectories) ||
 		!equalStringSlice(target.AdditionalReadOnlyDirectories, a.services.cfg.AdditionalReadOnlyDirectories) ||
 		!equalStringSlice(target.DisallowedDirectories, a.services.cfg.DisallowedDirectories)
 	permChanged := permModeChanged || allowChanged || denyChanged
@@ -226,13 +222,9 @@ func (a *Agent) applySettingsSnapshot(target session.Settings, binding *modelBin
 	a.services.baseCfg.AlwaysDeny = cloneStringSlice(target.AlwaysDeny)
 
 	// sandbox
-	a.services.cfg.NetworkAccess = target.NetworkAccess
-	a.services.cfg.LocalDevelopmentNetwork = target.LocalDevelopmentNetwork
 	a.services.cfg.AdditionalDirectories = cloneStringSlice(target.AdditionalDirectories)
 	a.services.cfg.AdditionalReadOnlyDirectories = cloneStringSlice(target.AdditionalReadOnlyDirectories)
 	a.services.cfg.DisallowedDirectories = cloneStringSlice(target.DisallowedDirectories)
-	a.services.baseCfg.NetworkAccess = target.NetworkAccess
-	a.services.baseCfg.LocalDevelopmentNetwork = target.LocalDevelopmentNetwork
 	a.services.baseCfg.AdditionalDirectories = cloneStringSlice(target.AdditionalDirectories)
 	a.services.baseCfg.AdditionalReadOnlyDirectories = cloneStringSlice(target.AdditionalReadOnlyDirectories)
 	a.services.baseCfg.DisallowedDirectories = cloneStringSlice(target.DisallowedDirectories)
@@ -280,8 +272,8 @@ func (a *Agent) applySettingsSnapshot(target session.Settings, binding *modelBin
 	}
 	if sandboxChanged {
 		a.emit(protocol.EventView{Kind: protocol.EventStateChanged})
-		a.emitStatus("sandbox policy updated (network: %v, read/write roots: %d, read-only roots: %d)",
-			target.NetworkAccess, len(target.AdditionalDirectories), len(target.AdditionalReadOnlyDirectories))
+		a.emitStatus("sandbox policy updated (read/write roots: %d, read-only roots: %d)",
+			len(target.AdditionalDirectories), len(target.AdditionalReadOnlyDirectories))
 	}
 	a.publishState()
 }

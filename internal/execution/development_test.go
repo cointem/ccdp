@@ -152,3 +152,30 @@ func TestConfigurationCopiesExcludeCredentialsAndPreserveDevelopmentSettings(t *
 		}
 	}
 }
+
+func TestShellHeredocsWorkInReadOnlyDirectoryWithoutOpeningGeneralTmp(t *testing.T) {
+	c := NewController(t.TempDir() + "/runtime")
+	defer c.Close()
+	root := t.TempDir()
+	policy := sandbox.New(root)
+	policy.ExecutorID = c.ID
+	policy.AddScratchDir(t.TempDir())
+
+	run := func(cmd string) Result {
+		t.Helper()
+		res, err := Run(Request{Context: context.Background(), Command: cmd, Dir: root, Sandbox: policy, Timeout: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := run("cd / && cat <<'EOF'\nsh-heredoc-ok\nEOF"); res.ExitCode != 0 || strings.TrimSpace(res.Output) != "sh-heredoc-ok" {
+		t.Fatalf("/bin/sh heredoc in read-only dir failed: %+v", res)
+	}
+	if res := run("cd / && /bin/zsh -c \"cat <<'EOF'\nzsh-heredoc-ok\nEOF\""); res.ExitCode != 0 || strings.TrimSpace(res.Output) != "zsh-heredoc-ok" {
+		t.Fatalf("/bin/zsh heredoc in read-only dir failed: %+v", res)
+	}
+	if res := run("touch /tmp/ccdp-arbitrary-tmp-denied"); res.ExitCode == 0 {
+		t.Fatalf("general /tmp write was unexpectedly allowed: %+v", res)
+	}
+}

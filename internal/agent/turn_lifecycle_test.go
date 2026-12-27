@@ -100,7 +100,7 @@ terminal:
 	// Exercise both an ordinary safety command and the asynchronous fork path
 	// at the exact terminal boundary. Neither may report the old turn as busy.
 	sandboxCmd := protocol.Command{ID: "lifecycle-sandbox", SessionID: protocol.SessionID(ag.SessionID()), Type: protocol.CommandSetSandboxPolicy,
-		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: true}}}
+		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{AdditionalDirectories: []string{t.TempDir()}}}}
 	if receipt, err := ag.Submit(context.Background(), sandboxCmd); err != nil || receipt.Rejected() {
 		t.Fatalf("sandbox immediately after TurnDone = %+v", receipt)
 	}

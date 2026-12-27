@@ -319,14 +319,6 @@ func TestUnapprovedRemoteMCPDoesNotConnect(t *testing.T) {
 	}
 }
 
-func TestRemoteMCPToolRequiresPerCallHostNetwork(t *testing.T) {
-	client := NewClient("remote", ServerConfig{Transport: "sse", BaseURL: "https://example.test/sse", NetworkAuthorized: true})
-	tool := &mcpTool{client: client, def: ToolDef{Name: "read"}}
-	if _, err := executeToolText(tool, &tools.Context{Context: context.Background(), Args: map[string]any{}}); err == nil || !strings.Contains(err.Error(), "per-call outbound network authorization") {
-		t.Fatalf("remote MCP call without per-call authorization = %v", err)
-	}
-}
-
 func TestSSERedirectMustStayOnConfiguredOrigin(t *testing.T) {
 	base, _ := url.Parse("https://mcp.example.test:8443/sse")
 	for _, raw := range []string{"https://mcp.example.test:8443/next", "https://other.example.test:8443/next", "https://mcp.example.test/next"} {

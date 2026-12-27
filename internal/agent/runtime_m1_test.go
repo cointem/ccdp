@@ -227,7 +227,6 @@ func TestPermissionAndSandboxPolicyCommandsPreserveOtherSettings(t *testing.T) {
 	cfg.PermissionMode = string(permissions.ModeManual)
 	cfg.AlwaysAllow = []string{"Read:*"}
 	cfg.AlwaysDeny = []string{"Bash:rm *"}
-	cfg.NetworkAccess = true
 	cfg.AdditionalDirectories = []string{dir + "/extra"}
 	cfg.DisallowedDirectories = []string{dir + "/blocked"}
 	ag, err := testNew(t, &cfg)
@@ -249,14 +248,14 @@ func TestPermissionAndSandboxPolicyCommandsPreserveOtherSettings(t *testing.T) {
 	ag.mu.Unlock()
 
 	sandboxCmd := protocol.Command{ID: "sandbox-only-legacy", SessionID: protocol.SessionID(ag.SessionID()), Type: protocol.CommandSetSandboxPolicy,
-		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: true,
+		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{
 			AdditionalDirectories: []string{dir + "/extra"}, DisallowedDirectories: []string{dir + "/blocked"}}}}
 	if receipt := ag.applyCommand(sandboxCmd); receipt.Rejected() {
 		t.Fatalf("sandbox-only command rejected: %+v", receipt)
 	}
 	ag.mu.Lock()
-	if !ag.services.cfg.NetworkAccess || len(ag.services.cfg.AdditionalDirectories) != 1 || len(ag.services.cfg.DisallowedDirectories) != 1 {
-		t.Fatalf("sandbox policy changed unexpectedly: network=%v additional=%v disallowed=%v", ag.services.cfg.NetworkAccess, ag.services.cfg.AdditionalDirectories, ag.services.cfg.DisallowedDirectories)
+	if len(ag.services.cfg.AdditionalDirectories) != 1 || len(ag.services.cfg.DisallowedDirectories) != 1 {
+		t.Fatalf("sandbox policy changed unexpectedly: additional=%v disallowed=%v", ag.services.cfg.AdditionalDirectories, ag.services.cfg.DisallowedDirectories)
 	}
 	ag.mu.Unlock()
 
@@ -274,15 +273,15 @@ func TestPermissionAndSandboxPolicyCommandsPreserveOtherSettings(t *testing.T) {
 	}
 	ag.mu.Unlock()
 	canonicalSandbox := protocol.Command{ID: "sandbox-only", SessionID: protocol.SessionID(ag.SessionID()), Type: protocol.CommandSetSandboxPolicy,
-		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: true,
+		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{
 			AdditionalDirectories: []string{dir + "/extra"}, DisallowedDirectories: []string{dir + "/blocked"}}}}
 	if receipt := ag.applyCommand(canonicalSandbox); receipt.Rejected() {
 		t.Fatalf("canonical sandbox-only command rejected: %+v", receipt)
 	}
 	ag.mu.Lock()
-	if !ag.services.cfg.NetworkAccess || len(ag.services.cfg.AdditionalDirectories) != 1 || len(ag.services.cfg.DisallowedDirectories) != 1 {
+	if len(ag.services.cfg.AdditionalDirectories) != 1 || len(ag.services.cfg.DisallowedDirectories) != 1 {
 		ag.mu.Unlock()
-		t.Fatalf("canonical sandbox policy changed unexpectedly: network=%v additional=%v disallowed=%v", ag.services.cfg.NetworkAccess, ag.services.cfg.AdditionalDirectories, ag.services.cfg.DisallowedDirectories)
+		t.Fatalf("canonical sandbox policy changed unexpectedly: additional=%v disallowed=%v", ag.services.cfg.AdditionalDirectories, ag.services.cfg.DisallowedDirectories)
 	}
 	ag.mu.Unlock()
 }
@@ -297,9 +296,10 @@ func TestM1SafetyChangesApplyImmediatelyWhileBusy(t *testing.T) {
 	ag.turn.busy = true
 	ag.mu.Unlock()
 	session := protocol.SessionID(ag.SessionID())
+	extraDir := t.TempDir()
 	commands := []protocol.Command{
 		{ID: "busy-permission", SessionID: session, Type: protocol.CommandSetPermissionPolicy, PermissionPolicy: &protocol.SetPermissionPolicy{Policy: protocol.PermissionPolicy{Mode: string(permissions.ModeAuto)}}},
-		{ID: "busy-sandbox", SessionID: session, Type: protocol.CommandSetSandboxPolicy, SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: true}}},
+		{ID: "busy-sandbox", SessionID: session, Type: protocol.CommandSetSandboxPolicy, SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{AdditionalDirectories: []string{extraDir}}}},
 	}
 	for _, command := range commands {
 		receipt := ag.applyCommand(command)
@@ -313,8 +313,8 @@ func TestM1SafetyChangesApplyImmediatelyWhileBusy(t *testing.T) {
 	if ag.services.cfg.PermissionMode != string(permissions.ModeAuto) {
 		t.Fatalf("permission mode did not apply immediately: %s", ag.services.cfg.PermissionMode)
 	}
-	if !ag.services.cfg.NetworkAccess {
-		t.Fatal("network capability did not apply immediately")
+	if len(ag.services.cfg.AdditionalDirectories) != 1 || ag.services.cfg.AdditionalDirectories[0] != extraDir {
+		t.Fatalf("sandbox additional directory did not apply immediately: %v", ag.services.cfg.AdditionalDirectories)
 	}
 }
 

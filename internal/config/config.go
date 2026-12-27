@@ -192,12 +192,10 @@ type Config struct {
 	CodeModeEnabled     bool `json:"code_mode_enabled"`     // isolated JavaScript tool orchestration; enabled unless explicitly false
 
 	// SandboxLimits apply per-process resource bounds (ulimit).
-	SandboxLimits           *sandbox.Limits `json:"sandbox_limits"`
-	NetworkProxy            string          `json:"network_proxy,omitempty"`
-	NetworkAccess           bool            `json:"network_access"`
-	LocalDevelopmentNetwork bool            `json:"local_development_network"`
-	RuntimeRoot             string          `json:"-"`
-	ExecutorID              string          `json:"-"` // runtime-only root controller binding
+	SandboxLimits *sandbox.Limits `json:"sandbox_limits"`
+	NetworkProxy  string          `json:"network_proxy,omitempty"`
+	RuntimeRoot   string          `json:"-"`
+	ExecutorID    string          `json:"-"` // runtime-only root controller binding
 
 	// AdditionalDirectories are extra dirs the sandbox treats like the
 	// workspace (Claude Code's additionalDirectories). DisallowedDirectories
@@ -415,12 +413,10 @@ func defaultConfig() Config {
 		MaxParallelTools:        4,
 		MaxConcurrentAgents:     4,
 		ProjectMemoryDir:        filepath.Join(home, ".ccdp", "projects"),
-		CodeModeEnabled:         true,
-		Hooks:                   hooks.Config{},
-		EnableWebTools:          BoolPtr(true),
-		NetworkAccess:           true,
-		LocalDevelopmentNetwork: true,
-		MCPServers:              map[string]mcp.ServerConfig{mcp.ExaServer: mcp.DefaultExaServer()},
+		CodeModeEnabled: true,
+		Hooks:           hooks.Config{},
+		EnableWebTools:  BoolPtr(true),
+		MCPServers:      map[string]mcp.ServerConfig{mcp.ExaServer: mcp.DefaultExaServer()},
 		Providers:               map[string]ProviderConfig{},
 		SessionDir:              filepath.Join(home, ".ccdp", "sessions"),
 		sourcePath:              filepath.Join(home, ".ccdp", "config.json"),
@@ -464,23 +460,9 @@ func applyEnvChecked(cfg *Config) error {
 		return fmt.Errorf("config: CCDP_SANDBOX_MODE is no longer supported; local execution always uses macOS Seatbelt")
 	}
 	if _, exists := os.LookupEnv("CCDP_SANDBOX_ALLOW_NETWORK"); exists {
-		return fmt.Errorf("config: CCDP_SANDBOX_ALLOW_NETWORK is no longer supported; use network_access")
+		return fmt.Errorf("config: CCDP_SANDBOX_ALLOW_NETWORK is no longer supported; outbound network access is always enabled")
 	}
 	apply("CCDP_NETWORK_PROXY", func(v string) error { cfg.NetworkProxy = strings.TrimSpace(v); return nil })
-	apply("CCDP_NETWORK_ACCESS", func(v string) error {
-		b, err := parseEnvBool("CCDP_NETWORK_ACCESS", v)
-		if err == nil {
-			cfg.NetworkAccess = b
-		}
-		return err
-	})
-	apply("CCDP_LOCAL_DEVELOPMENT_NETWORK", func(v string) error {
-		b, err := parseEnvBool("CCDP_LOCAL_DEVELOPMENT_NETWORK", v)
-		if err == nil {
-			cfg.LocalDevelopmentNetwork = b
-		}
-		return err
-	})
 	apply("CCDP_MAX_TURNS", func(v string) error {
 		n, err := parseEnvInt("CCDP_MAX_TURNS", v)
 		if err == nil {
@@ -765,11 +747,13 @@ func (c *Config) Sandbox() *sandbox.Sandbox {
 		s.Limits = &lim
 	}
 	s.AddPrivateRoot(runtimepath.DefaultRoot())
+	s.AddArtifactRoot(runtimepath.DefaultRoot())
 	if c.RuntimeRoot != "" {
 		s.AddPrivateRoot(c.RuntimeRoot)
+		s.AddArtifactRoot(c.RuntimeRoot)
 	}
-	s.AllowNetwork = c.NetworkAccess
-	s.LocalDevelopmentNetwork = c.LocalDevelopmentNetwork
+	s.AllowNetwork = true
+	s.LocalDevelopmentNetwork = true
 	s.NetworkProxy = c.NetworkProxy
 	for _, d := range c.AdditionalDirectories {
 		s.AddDir(d)
@@ -794,11 +778,10 @@ func (c *Config) Sandbox() *sandbox.Sandbox {
 			s.AddProtectedEntry(path)
 		}
 	}
-	// Session data is readable, including full tool outputs. Protect it from
-	// model writes even when SessionDir is nested in a writable workspace.
+	// Session data is readable, including full tool outputs and session logs.
+	// Protect it from model writes even when SessionDir is nested in a writable workspace.
 	if c.SessionDir != "" {
 		s.AddProtectedDir(c.SessionDir)
-		s.AddPrivateRoot(c.SessionDir)
 	}
 	// Project notes are edited only through the dedicated memory operation.
 	if c.ProjectMemoryDir != "" {
@@ -974,18 +957,6 @@ func applyProjectSettings(dst, src *Config) {
 	if src.IsExplicit("code_mode_enabled") && projectOverrideAllowed(dst, "code_mode_enabled") && (!src.CodeModeEnabled || srcReport.ProjectTrusted) {
 		dst.CodeModeEnabled = src.CodeModeEnabled
 		dst.markSource("code_mode_enabled", src.SourceOf("code_mode_enabled"), srcReport.Fields["code_mode_enabled"].Path, srcReport.ProjectTrusted)
-	}
-	// Project settings may tighten the network boundary but cannot enable
-	// network access. This keeps /reload and workspace selection capable of
-	// applying an explicit project restriction without treating the project as
-	// an authority that can widen the user's sandbox.
-	if src.IsExplicit("network_access") && !src.NetworkAccess && projectOverrideAllowed(dst, "network_access") {
-		dst.NetworkAccess = false
-		dst.markSource("network_access", src.SourceOf("network_access"), srcReport.Fields["network_access"].Path, false)
-	}
-	if src.IsExplicit("local_development_network") && !src.LocalDevelopmentNetwork && projectOverrideAllowed(dst, "local_development_network") {
-		dst.LocalDevelopmentNetwork = false
-		dst.markSource("local_development_network", src.SourceOf("local_development_network"), srcReport.Fields["local_development_network"].Path, false)
 	}
 	if src.IsExplicit("disallowed_directories") && projectOverrideAllowed(dst, "disallowed_directories") {
 		dst.DisallowedDirectories = appendUniqueStrings(dst.DisallowedDirectories, src.DisallowedDirectories...)

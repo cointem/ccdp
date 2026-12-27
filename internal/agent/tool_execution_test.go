@@ -397,12 +397,8 @@ func TestWebSearchCatalogUsesConfiguredMCP(t *testing.T) {
 			}
 			return false
 		}
-		if hasExa() {
-			t.Fatal("Exa schema was sent before discovery")
-		}
-		search, _ := catalog.Get("ToolSearch")
-		if _, err := executeToolText(search, &tools.Context{Args: map[string]any{"name": mcp.ExaToolName()}}); err != nil || !hasExa() {
-			t.Fatalf("Exa schema missing after discovery: %v", err)
+		if !hasExa() {
+			t.Fatal("default Exa schema was not advertised in the initial tool catalog")
 		}
 	}
 }

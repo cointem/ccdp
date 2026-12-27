@@ -503,7 +503,7 @@ func TestPreparedRestoreSurvivesSessionRestart(t *testing.T) {
 	}
 }
 
-func TestDeliveryResumeAfterNetworkDenialDoesNotCommitAgain(t *testing.T) {
+func TestDeliveryResumeAfterPushFailureDoesNotCommitAgain(t *testing.T) {
 	a, root := codingFixture(t)
 	remote := t.TempDir()
 	git(t, remote, "init", "--bare", "-q")
@@ -514,17 +514,15 @@ func TestDeliveryResumeAfterNetworkDenialDoesNotCommitAgain(t *testing.T) {
 		t.Fatal(e)
 	}
 	id := deliveryID(t, out)
-	a.services.sandbox.SetAllowNetwork(false)
 	_, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "apply", ID: id})
 	if e == nil {
-		t.Fatal("push bypassed network denial")
+		t.Fatal("push succeeded without writable remote directory")
 	}
 	commit := strings.TrimSpace(git(t, root, "rev-parse", "HEAD"))
 	status, e := a.deliveryStatus(id)
-	if e != nil || status.Stage != "committed" {
+	if e != nil || status.Stage != "push_requested" {
 		t.Fatalf("local commit not retained: %+v %v", status, e)
 	}
-	a.services.sandbox.SetAllowNetwork(true)
 	a.services.sandbox.AddDir(remote)
 	if _, e = runCoding(t, a, protocol.WorkflowCommand{Kind: protocol.WorkflowCommitPushPR, Action: "resume", ID: id}); e != nil {
 		t.Fatal(e)

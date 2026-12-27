@@ -175,7 +175,6 @@ func formatQueryConfig(s *queryRuntimeSnapshot) string {
 	}
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "sandbox revision: %d\n", s.sandboxRev)
-	fmt.Fprintf(&b, "network access: %v\n", cfg.NetworkAccess)
 	fmt.Fprintf(&b, "workspace:     %s\n", cfg.Workspace)
 	fmt.Fprintf(&b, "read/write roots: %s\n", strings.Join(append([]string{cfg.Workspace}, cfg.AdditionalDirectories...), ", "))
 	fmt.Fprintf(&b, "read-only roots: %s\n", strings.Join(cfg.AdditionalReadOnlyDirectories, ", "))

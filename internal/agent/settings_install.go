@@ -353,8 +353,6 @@ func (a *Agent) applyPermissionPolicy(cmd protocol.Command, owned ...bool) proto
 func (a *Agent) applySandboxPolicy(cmd protocol.Command, owned ...bool) protocol.Receipt {
 	p := cmd.SandboxPolicy.Policy
 	return a.applySettingsCommand(cmd, func(target *session.Settings) error {
-		target.NetworkAccess = p.NetworkAccess
-		target.LocalDevelopmentNetwork = p.LocalDevelopmentNetwork
 		target.AdditionalDirectories = cloneStringSlice(p.AdditionalDirectories)
 		target.AdditionalReadOnlyDirectories = cloneStringSlice(p.AdditionalReadOnlyDirectories)
 		target.DisallowedDirectories = cloneStringSlice(p.DisallowedDirectories)

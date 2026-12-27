@@ -385,11 +385,8 @@ func (a *app) decisions(c *ui.Context, conv *conversation) {
 				}
 				for _, cap := range approval.Capabilities {
 					label := cap.Kind + " " + cap.Access
-					switch cap.Kind {
-					case "directory":
+					if cap.Kind == "directory" {
 						label = "写入目录 " + cap.Path
-					case "local_service":
-						label = fmt.Sprintf("%s %s %s:%d", cap.Direction, cap.Protocol, cap.Address, cap.Port)
 					}
 					ui.Text(c, label).FontSize(12).Selectable()
 				}

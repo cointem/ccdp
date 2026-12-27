@@ -341,7 +341,17 @@ func (a *Agent) toolDefsSnapshotFromLease(lease *tools.Lease) []llm.ToolDef {
 		if a.children.childState != nil && a.children.childState.allowed != nil && !a.children.childState.allowed[name] {
 			return false
 		}
-		return discovered[name] || !(deferred[name] || protocol.IsMCPToolName(name))
+		if discovered[name] {
+			return true
+		}
+		if deferred[name] {
+			return false
+		}
+		if protocol.IsMCPToolName(name) {
+			tool, _ := lease.Get(name)
+			return mcp.IsExaSearch(tool)
+		}
+		return true
 	})
 	defs := make([]llm.ToolDef, 0, len(schemas))
 	for _, schema := range schemas {

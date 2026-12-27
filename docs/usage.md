@@ -126,8 +126,6 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
   "reasoning_effort": "medium",
   "verbosity": "low",
   "permission_mode": "auto",
-  "local_development_network": true,
-  "network_access": true,
   "max_parallel_tools": 4,
   "max_concurrent_agents": 4,
   "enable_project_memory": false,
@@ -178,9 +176,9 @@ Exa 额度用尽或限流时，工具会返回相应错误。已有来源网址�
 
 同一命令及其后代进程可以相互发送信号，支持 `kill`、`kill(pid, 0)`、`timeout` 和测试框架回收自己启动的 daemon。跨命令管理后台服务时，用 `Bash(background=true)` 运行服务的前台模式，通过返回的句柄调用 `Process.stop`；任意宿主进程不在这个授权范围内。
 
-工作区默认可读写，外部主机文件默认只读；禁读目录、常见凭证目录、provider 配置和其他会话数据受保护。本地操作在独立执行环境中运行，不会自动退回无沙箱执行。
+工作区默认可读写，外部主机文件及 `~/.ccdp` 下的会话与运行日志默认只读；禁读目录、常见凭证目录以及 `~/.ccdp/config.json`、`~/.ccdp/auth.json` 不可读，控制文件不可写。本地操作在独立执行环境中运行，不会自动退回无沙箱执行。
 
-外网访问默认开启，可用 `network_access: false` 关闭。`local_development_network` 默认开启，允许本机 TCP/UDP 通信和动态端口监听；关闭后仍可按方向、协议和端口申请单个本机服务。若使用本机 HTTP 代理，在用户配置中设置 `network_proxy`（例如 `http://127.0.0.1:7897`）或 `CCDP_NETWORK_PROXY`；项目配置只能收紧网络能力。
+外网访问与本机开发 TCP/UDP 通信始终开启。若使用本机 HTTP 代理，在用户配置中设置 `network_proxy`（例如 `http://127.0.0.1:7897`）或 `CCDP_NETWORK_PROXY`。
 
 工作区、额外可写目录、当前会话临时目录和项目缓存内默认允许 Unix stream/datagram socket 的监听和连接，不依赖外网开关。只读、禁读、受保护目录和其他会话仍不可通过 socket 访问。临时 IPC 使用 `$TMPDIR` 或 `$XDG_RUNTIME_DIR`，二者指向短路径的私有目录，避免 macOS Unix socket 路径长度限制；直接写公共 `/tmp` 不在默认授权内。用 `/add-dir <dir>` 增加读写及目录内 Unix socket 权限，`/add-dir --read-only <dir>` 指定只读目录，`/sandbox` 查看环境状态。
 
@@ -317,7 +315,7 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 
 `http` 使用 Streamable HTTP 连接公网服务，支持配置的网络代理。`on_demand_tools` 可以提供离线工具目录，调用时再连接并核对远端目录。
 
-`sse` 连接优先使用 Streamable HTTP，初始化返回 404/405 时回退旧 SSE。`network_authorized` 授权连接服务器，每次工具操作仍受权限和网络能力检查。MCP 支持工具目录热刷新与断连清理。
+`sse` 连接优先使用 Streamable HTTP，初始化返回 404/405 时回退旧 SSE。`network_authorized` 授权连接服务器，每次工具操作仍受权限检查。MCP 支持工具目录热刷新与断连清理。
 
 Hooks 可通过 `{"decision":"ask"}` 请求审批、退出码 `2` 阻断操作、`{"continue":false}` 停止会话循环。
 

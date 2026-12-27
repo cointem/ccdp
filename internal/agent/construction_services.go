@@ -59,8 +59,6 @@ func applySessionSettingsToConfig(cfg *config.Config, settings session.Settings)
 	if settings.PermissionPolicy == string(permissions.ModeManual) && !launchOverride("permission_mode") {
 		cfg.PermissionMode = string(permissions.ModeManual)
 	}
-	cfg.NetworkAccess = cfg.NetworkAccess && settings.NetworkAccess
-	cfg.LocalDevelopmentNetwork = cfg.LocalDevelopmentNetwork && settings.LocalDevelopmentNetwork
 	if settings.AlwaysAllow != nil && !launchOverride("always_allow") {
 		var allowed []string
 		for _, rule := range cfg.AlwaysAllow {

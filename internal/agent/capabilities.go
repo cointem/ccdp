@@ -78,10 +78,6 @@ func (a *Agent) toolCapabilityPolicy(tc messages.ToolCall, tool tools.Tool) (*sa
 		}
 	}
 	requested = append(requested, inferredFileCapability(tc, tool, workspace, requestedPolicy)...)
-	needsHostNetwork := toolKind(tool) == permissions.KindNetwork || mcp.ToolRequiresHostNetwork(tool)
-	if needsHostNetwork && !base.NetworkAllowed() {
-		requested = append(requested, protocol.CapabilityRequest{Kind: "network", Access: "outbound"})
-	}
 	if len(requested) > maxRequestedCapabilities {
 		return nil, nil, version, fmt.Errorf("tool requested more than %d additional capabilities", maxRequestedCapabilities)
 	}
@@ -188,29 +184,6 @@ func canonicalizeCapability(policy *sandbox.Sandbox, req protocol.CapabilityRequ
 		}
 		req.Path = filepath.Clean(resolved)
 		return req, nil
-	case "network":
-		if req.Access != "outbound" || req.Path != "" || req.Port != 0 {
-			return req, fmt.Errorf("network capability must request only outbound access")
-		}
-		return req, nil
-	case "local_service":
-		if req.Address != "localhost" && req.Address != "127.0.0.1" && req.Address != "::1" {
-			return req, fmt.Errorf("local service capability must target localhost")
-		}
-		if req.Direction != "connect" && req.Direction != "listen" {
-			return req, fmt.Errorf("local service direction must be connect or listen")
-		}
-		if req.Protocol == "" {
-			req.Protocol = "tcp"
-		}
-		if req.Protocol != "tcp" && req.Protocol != "udp" {
-			return req, fmt.Errorf("local service protocol must be tcp or udp")
-		}
-		if req.Port == 0 {
-			return req, fmt.Errorf("local service capability requires an explicit port")
-		}
-		req.Address = "localhost"
-		return req, nil
 	default:
 		return req, fmt.Errorf("unknown capability kind %q", req.Kind)
 	}
@@ -245,18 +218,9 @@ func validateGrantDirectory(policy *sandbox.Sandbox, dir string) error {
 }
 
 func capabilityGranted(policy *sandbox.Sandbox, req protocol.CapabilityRequest) bool {
-	switch req.Kind {
-	case "directory":
+	if req.Kind == "directory" {
 		_, err := policy.ResolveWrite(req.Path)
 		return err == nil
-	case "network":
-		return policy.NetworkAllowed()
-	case "local_service":
-		for _, service := range policy.Snapshot().LocalServices {
-			if service.Direction == req.Direction && service.Protocol == req.Protocol && service.Port == req.Port {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -272,13 +236,6 @@ func applyCapability(policy *sandbox.Sandbox, req protocol.CapabilityRequest) er
 		} else {
 			return fmt.Errorf("invalid directory capability access %q", req.Access)
 		}
-	case "network":
-		if req.Access != "outbound" {
-			return fmt.Errorf("invalid network capability access %q", req.Access)
-		}
-		policy.SetAllowNetwork(true)
-	case "local_service":
-		return policy.AddLocalService(sandbox.LocalService{Direction: req.Direction, Protocol: req.Protocol, Port: req.Port})
 	default:
 		return fmt.Errorf("unknown capability kind %q", req.Kind)
 	}
@@ -531,13 +488,8 @@ func waitGroupContext(ctx context.Context, group interface{ Wait() }) error {
 func formatCapabilityRequests(requests []protocol.CapabilityRequest) string {
 	lines := []string{"Additional sandbox access requested:"}
 	for _, req := range requests {
-		switch req.Kind {
-		case "directory":
+		if req.Kind == "directory" {
 			lines = append(lines, fmt.Sprintf("- %s directory (including Unix sockets): %s", req.Access, req.Path))
-		case "network":
-			lines = append(lines, "- outbound TCP/UDP to non-local network destinations (Unix socket scope unchanged)")
-		case "local_service":
-			lines = append(lines, fmt.Sprintf("- %s %s localhost service on port %d; Seatbelt may match other host-local addresses on that port", req.Direction, req.Protocol, req.Port))
 		}
 	}
 	lines = append(lines, "Choose whether this access lasts for this call or the current session.")
@@ -545,16 +497,10 @@ func formatCapabilityRequests(requests []protocol.CapabilityRequest) string {
 }
 
 func describeCapability(req protocol.CapabilityRequest) string {
-	switch req.Kind {
-	case "directory":
+	if req.Kind == "directory" {
 		return fmt.Sprintf("%s directory %s", req.Access, req.Path)
-	case "network":
-		return "outbound network"
-	case "local_service":
-		return fmt.Sprintf("%s %s localhost service port %d", req.Direction, req.Protocol, req.Port)
-	default:
-		return req.Kind
 	}
+	return req.Kind
 }
 
 func pathContains(root, child string) bool {

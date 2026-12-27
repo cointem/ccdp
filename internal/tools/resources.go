@@ -30,12 +30,10 @@ type Resources struct {
 	Processes *ProcessManager
 	Files     *FileState
 	// The controller is owned only by the root session; children inherit its ID.
-	executor        *execution.Controller
-	executorID      string
-	fileWorkersOnce sync.Once
-	fileWorkers     chan *fileWorker
+	executor   *execution.Controller
+	executorID string
 
-	mu       sync.RWMutex
+	mu sync.RWMutex
 	closed   bool
 	closeErr error
 	once     sync.Once
@@ -222,7 +220,6 @@ func (r *Resources) Close() error {
 		if r.Files != nil {
 			r.Files.Close()
 		}
-		r.closeFileWorkers()
 		if r.executor != nil {
 			if err := r.executor.Close(); err != nil && closeErr == nil {
 				closeErr = err

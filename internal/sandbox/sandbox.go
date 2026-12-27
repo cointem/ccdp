@@ -912,39 +912,6 @@ func (s *Sandbox) ReadOnlyCommandProfileWithin(executable, root string) (string,
 	return appendWithinRootRestriction(profile, executable, root)
 }
 
-// FileWorkerProfile permits only the fixed Go file worker binary. It preserves
-// workspace and authorized directory write rules while forbidding process-fork,
-// arbitrary process-exec, shell/PTY helpers, and all network access.
-func (s *Sandbox) FileWorkerProfile(executable string) (string, error) {
-	if !filepath.IsAbs(executable) {
-		return "", fmt.Errorf("sandbox: file worker executable must be absolute")
-	}
-	return s.buildProfile(profileOptions{
-		fixedExecutable: canonicalRoot(executable),
-		readOnly:        false,
-		forbidFork:      true,
-		forbidNetwork:   true,
-	})
-}
-
-// FileWorkerProfileWithin builds a read-only file worker profile restricted to
-// a snapshot root, forbidding fork, arbitrary exec, and network access.
-func (s *Sandbox) FileWorkerProfileWithin(executable, root string) (string, error) {
-	if !filepath.IsAbs(executable) {
-		return "", fmt.Errorf("sandbox: file worker executable must be absolute")
-	}
-	profile, err := s.buildProfile(profileOptions{
-		fixedExecutable: canonicalRoot(executable),
-		readOnly:        true,
-		forbidFork:      true,
-		forbidNetwork:   true,
-	})
-	if err != nil {
-		return "", err
-	}
-	return appendWithinRootRestriction(profile, executable, root)
-}
-
 // CodeWorkerProfile returns the deny-by-default Seatbelt profile for the
 // isolated Code Mode worker. It never inherits workspace read/write rules,
 // network access, or process-fork permission.
@@ -1086,6 +1053,14 @@ func (s *Sandbox) buildProfile(opts profileOptions) (string, error) {
 		b.WriteString("(allow pseudo-tty)\n")
 		b.WriteString("(allow file-read* file-write* file-ioctl (literal \"/dev/ptmx\"))\n")
 		b.WriteString("(allow file-read* file-write* file-ioctl (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))\n")
+		if !opts.readOnly {
+			// macOS /bin/sh (GNU Bash 3.2) ignores TMPDIR for here-documents and
+			// creates ephemeral /tmp/sh-thd* files before falling back to cwd.
+			// Allow only that narrow prefix under /private/tmp so heredocs work
+			// inside read-only directories without opening general /tmp writes.
+			b.WriteString("(allow file-write-data (literal \"/private/tmp\"))\n")
+			b.WriteString("(allow file-write* (regex #\"^/private/tmp/sh-thd[^/]+$\"))\n")
+		}
 		// Local IPC follows writable filesystem authority, independently of
 		// internet access. Private runtime exclusions are applied below too.
 		if !opts.forbidNetwork {

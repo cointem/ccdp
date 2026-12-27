@@ -11,7 +11,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"ccdp/internal/execution"
 	"ccdp/internal/fsops"
 	"ccdp/internal/sandbox"
 )
@@ -214,29 +213,36 @@ func TestFileMutationRechecksAtPublication(t *testing.T) {
 	}
 }
 
-func TestFileToolsRequireExecutor(t *testing.T) {
-	ctx := scopedTestContext(t, t.TempDir())
-	ctx.Sandbox.ExecutorID = ""
-	for _, tc := range []struct {
-		tool Tool
-		args map[string]any
-	}{
-		{NewReadTool(), map[string]any{"file_path": "missing"}},
-		{NewWriteTool(), map[string]any{"file_path": "must-not-write", "content": "no"}},
-		{NewEditTool(), map[string]any{"file_path": "missing"}},
-		{NewGlobTool(), map[string]any{"pattern": "*"}},
-		{NewLSTool(), map[string]any{}},
-	} {
-		if _, err := tc.tool.Execute(ctx, tc.args); !errors.Is(err, execution.ErrEnvironmentUnavailable) {
-			t.Errorf("%s ran without executor: %v", tc.tool.Name(), err)
-		}
+func TestFileToolsRunInProcessWithSandboxPolicy(t *testing.T) {
+	root := t.TempDir()
+	allowed := filepath.Join(root, "ok.txt")
+	denied := filepath.Join(root, "secret.txt")
+	if err := os.WriteFile(allowed, []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(ctx.WorkingDir, "must-not-write")); !os.IsNotExist(err) {
-		t.Fatalf("host file path executed: %v", err)
+	if err := os.WriteFile(denied, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := scopedTestContext(t, root)
+	ctx.Sandbox.ExecutorID = ""
+	ctx.Sandbox.AddDisallowedDir(denied)
+	out, err := NewReadTool().Execute(ctx, map[string]any{"file_path": allowed})
+	if err != nil || !strings.Contains(out.Text, "hello") {
+		t.Fatalf("in-process Read failed: out=%q err=%v", out.Text, err)
+	}
+	if _, err := NewReadTool().Execute(ctx, map[string]any{"file_path": denied}); err == nil {
+		t.Fatal("in-process Read bypassed disallowed path")
+	}
+	outside := filepath.Join(t.TempDir(), "must-not-write")
+	if _, err := NewWriteTool().Execute(ctx, map[string]any{"file_path": outside, "content": "no"}); err == nil {
+		t.Fatal("in-process Write bypassed workspace boundary")
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("outside file was created: %v", err)
 	}
 }
 
-func TestFileWorkerPreservesVersionAndMutationRecords(t *testing.T) {
+func TestFileToolsPreserveVersionAndMutationRecords(t *testing.T) {
 	root := t.TempDir()
 	r := NewResources("file-worker-test", "", t.TempDir()+"/runtime")
 	defer r.Close()

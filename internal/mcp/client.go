@@ -30,8 +30,7 @@ type ServerConfig struct {
 	Transport string            `json:"transport"` // "" | "stdio" (default) | "http" | "sse"
 	BaseURL   string            `json:"base_url"`  // required for remote transports
 	// NetworkAuthorized is explicit per-server consent for the host process to
-	// keep this remote connection open. Each model-requested remote tool call
-	// still passes the agent's per-call sandbox network capability gate.
+	// keep this remote connection open.
 	Disabled          bool              `json:"disabled,omitempty"`
 	DefaultInstall    bool              `json:"-"`
 	NetworkAuthorized bool              `json:"network_authorized,omitempty"`
@@ -197,12 +196,6 @@ func (c *Client) SetSandbox(sb *sandbox.Sandbox) {
 
 // Name returns the server name.
 func (c *Client) Name() string { return c.name }
-
-// RequiresHostNetwork distinguishes a host-process HTTP connection from a
-// stdio server whose command is confined by Seatbelt.
-func (c *Client) RequiresHostNetwork() bool {
-	return c != nil && c.cfg.remote()
-}
 
 // Tools returns the published catalog (the bundled manifest for an on-demand connection).
 func (c *Client) Tools() []ToolDef {

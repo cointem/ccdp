@@ -402,7 +402,6 @@ func TestChildHooksApplyToEachIndependentLaunch(t *testing.T) {
 	// hooks instead of relying on a nil/unrestricted policy.
 	cfg := a.configSnapshot()
 	policy := protocol.SandboxPolicy{
-		NetworkAccess: cfg.NetworkAccess, LocalDevelopmentNetwork: cfg.LocalDevelopmentNetwork,
 		AdditionalDirectories:         append(cfg.AdditionalDirectories, filepath.Dir(hookFile)),
 		AdditionalReadOnlyDirectories: cfg.AdditionalReadOnlyDirectories,
 		DisallowedDirectories:         cfg.DisallowedDirectories,

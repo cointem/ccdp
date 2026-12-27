@@ -100,16 +100,11 @@ func TestWebProxyUsesUpstreamDNSAndChecksRedirects(t *testing.T) {
 	}
 	// Exercise the public tool entry point, not only its HTTP helper.
 	ctx := rgCtx(t, t.TempDir())
-	ctx.HostNetworkAllowed = true
 	ctx.Sandbox.NetworkProxy = proxy.URL
 	ctx.Args = map[string]any{"url": "http://public.invalid/"}
 	out, err := executeToolText(NewWebFetchTool(), ctx)
 	if err != nil || !strings.Contains(out, "resolved upstream") {
 		t.Fatalf("WebFetch proxy wiring: %q %v", out, err)
-	}
-	ctx.HostNetworkAllowed = false
-	if _, err := executeToolText(NewWebFetchTool(), ctx); err == nil {
-		t.Fatal("proxy bypassed network permission")
 	}
 }
 
@@ -128,7 +123,6 @@ func TestWebFetchRetriesInterruptedReadThroughSameProxy(t *testing.T) {
 	}))
 	defer proxy.Close()
 	ctx := rgCtx(t, t.TempDir())
-	ctx.HostNetworkAllowed = true
 	ctx.Sandbox.NetworkProxy = proxy.URL
 	out, err := NewWebFetchTool().Execute(ctx, map[string]any{"url": "http://public.invalid/page"})
 	if err != nil || calls.Load() != 2 || !strings.Contains(out.Text, "complete page") || strings.Contains(out.Text, "incomplete") {

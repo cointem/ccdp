@@ -3,6 +3,7 @@ package tools
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"ccdp/internal/atomicfile"
 	"ccdp/internal/execution"
 	"ccdp/internal/fsops"
+	"ccdp/internal/protocol"
 )
 
 type ReadTool struct{}
@@ -27,7 +29,66 @@ func (*ReadTool) Parameters() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"file_path": map[string]any{"type": "string"}, "offset": map[string]any{"default": 1, "type": "integer", "minimum": 1}, "limit": map[string]any{"default": 2000, "type": "integer", "minimum": 1, "maximum": 2000}}, "required": []string{"file_path"}}
 }
 func (*ReadTool) Execute(ctx *Context, args map[string]any) (Result, error) {
-	return executeFileWorker(ctx, "Read", args)
+	return executeFileTool(ctx, "Read", args, executeRead)
+}
+
+func executeFileTool(ctx *Context, name string, args map[string]any, run func(*Context, map[string]any) (Result, error)) (result Result, runErr error) {
+	defer func() { classifyFileFailure(name, &result, &runErr) }()
+	if ctx == nil {
+		return result, fmt.Errorf("file tool: missing context")
+	}
+	if err := ctx.checkResources(); err != nil {
+		return result, err
+	}
+	local := *ctx
+	if ctx.Sandbox != nil {
+		local.Sandbox = ctx.Sandbox.Snapshot()
+	}
+	if name == "Write" || name == "Edit" {
+		if raw := StringArg(args, "file_path", ""); raw != "" {
+			mutationPath, err := local.ResolveWrite(raw)
+			if err != nil {
+				return result, err
+			}
+			lock, err := fsops.LockPath(mutationPath)
+			if err != nil {
+				return result, err
+			}
+			defer lock.Close()
+		}
+	}
+	return run(&local, args)
+}
+
+func classifyFileFailure(name string, result *Result, err *error) {
+	if *err == nil || result.Failure != nil || name != "Edit" && name != "Write" {
+		return
+	}
+	f := &protocol.ToolFailure{Code: "file_not_changed", DecisionSource: "tool", ExecutionStarted: "yes", RetryClass: "after_correction", SideEffect: "none"}
+	note := "File not written."
+	if name == "Edit" {
+		note = "0 edits applied; file unchanged."
+	}
+	var published *atomicfile.PublishedError
+	var unknown *execution.OutcomeUnknownError
+	switch {
+	case errors.As(*err, &published):
+		f.Code, f.RetryClass, f.SideEffect = "file_published", "never_replay", "completed"
+		note = "File was written, but finalization failed. Inspect the result; do not repeat this mutation."
+	case errors.As(*err, &unknown):
+		f.Code, f.RetryClass, f.SideEffect = "outcome_unknown", "never_replay", "unknown"
+		note = "File outcome unknown. Inspect the current file; do not repeat this mutation."
+	}
+	result.Failure = f
+	*err = fmt.Errorf("%s %w", note, *err)
+}
+
+func observeReadVersion(ctx *Context, state *FileState, path string, v fsops.Version) {
+	if ctx.ObserveRead != nil {
+		ctx.ObserveRead(path, v)
+		return
+	}
+	state.MarkVersion(path, v)
 }
 
 func readPathError(err error) error {
@@ -170,7 +231,7 @@ func executeRead(ctx *Context, args map[string]any) (Result, error) {
 			return "", fmt.Errorf("Read: file changed while reading; retry the requested region")
 		}
 		if count > 0 || eof {
-			state.MarkVersion(path, fsops.FromInfo(after))
+			observeReadVersion(ctx, state, path, fsops.FromInfo(after))
 		}
 		data := map[string]any{"path": path, "lines": lines, "offset": offset, "end": line - 1, "next_offset": line, "eof": eof, "truncated": !eof}
 		if count == 0 && eof {
@@ -196,7 +257,7 @@ func executeRead(ctx *Context, args map[string]any) (Result, error) {
 			preview = preview[:valid]
 			data["preview"] = preview
 			if preview != "" {
-				state.MarkVersion(path, fsops.FromInfo(after))
+				observeReadVersion(ctx, state, path, fsops.FromInfo(after))
 				fmt.Fprintf(&out, "%d\t%s\n", line, preview)
 			}
 			out.WriteString(note)
@@ -221,10 +282,9 @@ func (*WriteTool) Parameters() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"file_path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string"}}, "required": []string{"file_path", "content"}}
 }
 func (*WriteTool) Execute(ctx *Context, args map[string]any) (Result, error) {
-	return executeFileWorker(ctx, "Write", args)
+	return executeFileTool(ctx, "Write", args, executeWrite)
 }
 
-// executeWrite runs only inside the fixed file worker.
 func executeWrite(ctx *Context, args map[string]any) (Result, error) {
 	return executeText(ctx, args, func(ctx *Context) (output string, runErr error) {
 		if e := ctx.checkResources(); e != nil {
@@ -265,6 +325,9 @@ func executeWrite(ctx *Context, args map[string]any) (Result, error) {
 			finish, e := ctx.BeforeWrite(path, nil)
 			if e != nil {
 				return "", e
+			}
+			if err := ctx.checkResources(); err != nil {
+				return "", err
 			}
 			defer func() {
 				if runErr == nil {

@@ -387,7 +387,6 @@ func TestModelPermissionAndSandboxCommands(t *testing.T) {
 
 	m.workspace = "/tmp/project"
 	m.snapshot.Settings.Sandbox = protocol.SandboxPolicy{
-		NetworkAccess:                 true,
 		AdditionalDirectories:         []string{"/tmp/project/shared"},
 		AdditionalReadOnlyDirectories: []string{"/tmp/reference"},
 		DisallowedDirectories:         []string{"/tmp/private"},
@@ -403,7 +402,7 @@ func TestModelPermissionAndSandboxCommands(t *testing.T) {
 		t.Fatal("/sandbox did not render the confirmed policy")
 	}
 	policyReport := m.reports[len(m.reports)-1].text
-	for _, want := range []string{"/tmp/project", "/tmp/project/shared", "/tmp/reference", "/tmp/private", "Network access: authorized", "revision 7"} {
+	for _, want := range []string{"/tmp/project", "/tmp/project/shared", "/tmp/reference", "/tmp/private", "Network: enabled", "revision 7"} {
 		if !strings.Contains(policyReport, want) {
 			t.Errorf("/sandbox diagnostic missing %q: %s", want, policyReport)
 		}

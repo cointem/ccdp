@@ -315,7 +315,6 @@ func (a *Agent) buildToolContext(tc messages.ToolCall, turnCtx context.Context, 
 		}
 		tctx.Args[name] = value
 	}
-	tctx.HostNetworkAllowed = sb != nil && sb.NetworkAllowed()
 	tctx.Timeout = cfg.BashTimeout()
 	tctx.ReplaceTodos = a.replaceTodos
 	tctx.ReadOutput = a.readOutput

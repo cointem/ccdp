@@ -10,9 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"ccdp/internal/fsops"
@@ -363,18 +361,6 @@ func TestReadLongLinePreviewRejectsBinary(t *testing.T) {
 	}
 }
 
-// Observe entry into a cancellable wait without changing context semantics.
-type waitObservedContext struct {
-	context.Context
-	waiting chan struct{}
-	once    sync.Once
-}
-
-func (c *waitObservedContext) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.waiting) })
-	return c.Context.Done()
-}
-
 func TestFileSearchToolsHonorCancellation(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "read.txt"), []byte(strings.Repeat("line\n", 1000)), 0600); err != nil {
@@ -396,35 +382,10 @@ func TestFileSearchToolsHonorCancellation(t *testing.T) {
 		t.Run(tc.tool.Name(), func(t *testing.T) {
 			ctx := scopedTestContext(t, root)
 			call, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			observed := &waitObservedContext{Context: call, waiting: make(chan struct{})}
-			ctx.Context, ctx.Args = observed, tc.args
-			ctx.Resources.initFileWorkers()
-			for i := 0; i < cap(ctx.Resources.fileWorkers); i++ {
-				<-ctx.Resources.fileWorkers
-			}
-			defer func() {
-				for i := 0; i < cap(ctx.Resources.fileWorkers); i++ {
-					ctx.Resources.fileWorkers <- nil
-				}
-			}()
-			done := make(chan error, 1)
-			go func() { _, err := executeToolText(tc.tool, ctx); done <- err }()
-			select {
-			case <-observed.waiting:
-			case err := <-done:
-				t.Fatalf("invocation did not wait for a worker: %v", err)
-			case <-time.After(10 * time.Second):
-				t.Fatal("worker admission did not become cancellable")
-			}
 			cancel()
-			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("got %v", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("cancelled admission did not settle")
+			ctx.Context, ctx.Args = call, tc.args
+			if _, err := executeToolText(tc.tool, ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("got %v, want context.Canceled", err)
 			}
 		})
 	}

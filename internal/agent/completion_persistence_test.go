@@ -409,7 +409,7 @@ func TestFormalSettingsFailureDoesNotPublish(t *testing.T) {
 			case protocol.CommandSetPermissionPolicy:
 				command.PermissionPolicy = &protocol.SetPermissionPolicy{Policy: protocol.PermissionPolicy{Mode: "manual", AlwaysDeny: []string{"FormalAuditEffect"}}}
 			case protocol.CommandSetSandboxPolicy:
-				command.SandboxPolicy = &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: true}}
+				command.SandboxPolicy = &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{AdditionalDirectories: []string{t.TempDir()}}}
 			}
 			receipt, submitErr := a.Submit(context.Background(), command)
 			if submitErr != nil {

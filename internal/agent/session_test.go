@@ -473,7 +473,7 @@ func TestNewConcurrentAgentsHaveUniqueSessionIDs(t *testing.T) {
 	}
 }
 
-func TestOtherSessionDataIsPrivate(t *testing.T) {
+func TestSessionDataIsReadableAndWriteProtected(t *testing.T) {
 	for _, nested := range []bool{false, true} {
 		for _, rebuild := range []bool{false, true} {
 			t.Run(fmt.Sprintf("nested=%v/rebuild=%v", nested, rebuild), func(t *testing.T) {
@@ -501,8 +501,8 @@ func TestOtherSessionDataIsPrivate(t *testing.T) {
 				defer r.Close()
 				ctx := r.Context(nil, workspace, sb)
 				ctx.Args = map[string]any{"file_path": path}
-				if out, err := executeToolText(tools.NewReadTool(), ctx); err == nil {
-					t.Fatalf("other session data was exposed: %q", out)
+				if out, err := executeToolText(tools.NewReadTool(), ctx); err != nil || !strings.Contains(out, "saved output") {
+					t.Fatalf("session data should be readable: out=%q err=%v", out, err)
 				}
 				ctx.Args = map[string]any{"file_path": path, "content": "changed"}
 				if _, err := executeToolText(tools.NewWriteTool(), ctx); err == nil {

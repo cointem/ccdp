@@ -296,8 +296,6 @@ func (a *Agent) sessionSettingsLocked() session.Settings {
 	settings.PermissionPolicy = a.services.cfg.PermissionMode
 	settings.AlwaysAllow = append([]string(nil), a.services.cfg.AlwaysAllow...)
 	settings.AlwaysDeny = append([]string(nil), a.services.cfg.AlwaysDeny...)
-	settings.NetworkAccess = a.services.cfg.NetworkAccess
-	settings.LocalDevelopmentNetwork = a.services.cfg.LocalDevelopmentNetwork
 	settings.AdditionalDirectories = append([]string(nil), a.services.cfg.AdditionalDirectories...)
 	settings.AdditionalReadOnlyDirectories = append([]string(nil), a.services.cfg.AdditionalReadOnlyDirectories...)
 	settings.DisallowedDirectories = append([]string(nil), a.services.cfg.DisallowedDirectories...)
@@ -349,7 +347,7 @@ func openSessionPersistenceModeWithParent(cfg *config.Config, sessionID string, 
 		InitialSettings: session.Settings{
 			Workspace: cfg.Workspace, Model: cfg.Model, ProjectMemoryEnabled: cfg.EnableProjectMemory,
 			MemoryReadOnly: cfg.MemoryReadOnly, MemoryHistory: cfg.MemoryHistory,
-			PermissionPolicy: cfg.PermissionMode, NetworkAccess: cfg.NetworkAccess, LocalDevelopmentNetwork: cfg.LocalDevelopmentNetwork,
+			PermissionPolicy: cfg.PermissionMode,
 		},
 	}
 	if len(backend) > 0 {

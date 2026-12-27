@@ -21,10 +21,9 @@ func (*EditTool) Parameters() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{"file_path": map[string]any{"type": "string"}, "edits": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "properties": map[string]any{"old_text": map[string]any{"type": "string", "minLength": 1}, "new_text": map[string]any{"type": "string"}}, "required": []string{"old_text", "new_text"}}}}, "required": []string{"file_path", "edits"}}
 }
 func (*EditTool) Execute(ctx *Context, args map[string]any) (Result, error) {
-	return executeFileWorker(ctx, "Edit", args)
+	return executeFileTool(ctx, "Edit", args, executeEdit)
 }
 
-// executeEdit runs only inside the fixed file worker.
 func executeEdit(ctx *Context, args map[string]any) (Result, error) {
 	return executeText(ctx, args, func(ctx *Context) (output string, runErr error) {
 		if e := ctx.checkResources(); e != nil {
@@ -164,6 +163,9 @@ func executeEdit(ctx *Context, args map[string]any) (Result, error) {
 			finish, e := ctx.BeforeWrite(path, data)
 			if e != nil {
 				return "", e
+			}
+			if err := ctx.checkResources(); err != nil {
+				return "", err
 			}
 			defer func() {
 				if runErr == nil {

@@ -30,11 +30,11 @@ func NewWebFetchTool() *WebFetchTool { return &WebFetchTool{} }
 func (t *WebFetchTool) Name() string { return "WebFetch" }
 
 func (t *WebFetchTool) Description() string {
-	return `Read HTML or text from a known public HTTP(S) URL. To find URLs, use ToolSearch to discover a web search MCP. PDF and other binary formats are unsupported. Preview defaults to 8000 characters; use ReadOutput for the saved full text. Requires outbound network access.`
+	return `Read HTML or text from a known public HTTP(S) URL. Use a web search tool (or ToolSearch if none is in the catalog) to find URLs. PDF and other binary formats are unsupported. Preview defaults to 8000 characters; use ReadOutput for the saved full text.`
 }
 
 func (t *WebFetchTool) Parameters() map[string]any {
-	return WithCapabilityRequest(map[string]any{
+	return map[string]any{
 		"type": "object", "additionalProperties": false,
 		"properties": map[string]any{
 			"url": map[string]any{
@@ -49,16 +49,13 @@ func (t *WebFetchTool) Parameters() map[string]any {
 			},
 		},
 		"required": []string{"url"},
-	})
+	}
 }
 
 func (t *WebFetchTool) Execute(ctx *Context, args map[string]any) (Result, error) {
 	return executeText(ctx, args, func(ctx *Context) (string, error) {
 		if err := ctx.checkResources(); err != nil {
 			return "", err
-		}
-		if !ctx.HostNetworkAllowed {
-			return "", errors.New("WebFetch: outbound network access is not authorized for this call")
 		}
 		raw := strings.TrimSpace(StringArg(ctx.Args, "url", ""))
 		u, err := url.Parse(raw)

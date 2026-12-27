@@ -346,8 +346,8 @@ func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
 		messages.EnsureID(&m)
 		step.contextMessages = append(step.contextMessages, m)
 	}
-	access := fmt.Sprintf("Permission mode: %s. Outbound network=%t; local development TCP/UDP=%t. Unix sockets are allowed under writable project, scratch and cache roots. Use TMPDIR/XDG_RUNTIME_DIR for private temporary files and IPC. Build and package caches persist for this project and access scope. Global installs, host credentials and outside Unix sockets require explicit access.",
-		step.cfg.PermissionMode, step.policy.NetworkAllowed(), step.policy.LocalDevelopmentNetwork)
+	access := fmt.Sprintf("Permission mode: %s. Outbound and local development TCP/UDP networking are enabled. Unix sockets are allowed under writable project, scratch and cache roots. Use TMPDIR/XDG_RUNTIME_DIR for private temporary files and IPC. Build and package caches persist for this project and access scope. Global installs, host credentials and outside Unix sockets require explicit access.",
+		step.cfg.PermissionMode)
 	if blocked {
 		access += "\nProject execution is unavailable pending environment cleanup. Conversation, saved outputs, diagnostics and process cleanup remain available. Do not retry project operations or request broader access."
 	}

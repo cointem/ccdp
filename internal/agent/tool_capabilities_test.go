@@ -61,23 +61,24 @@ func TestSessionCapabilityRevisionDoesNotConfuseDerivedSandboxRevision(t *testin
 
 func TestOnceCapabilityDoesNotLeakIntoNextToolCall(t *testing.T) {
 	a := capabilityTestAgent(t)
-	tc := messages.ToolCall{Name: "WebFetch", Arguments: map[string]any{"url": "https://example.com/"}}
+	dir := t.TempDir()
+	tc := messages.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "true", "requested_capabilities": []any{map[string]any{"kind": "directory", "path": dir, "access": "write"}}}}
 	policy, requested, version, err := a.toolCapabilityPolicy(tc, capabilityTestTool(t, a, tc.Name))
-	if err != nil || len(requested) != 1 || requested[0].Kind != "network" {
-		t.Fatalf("WebFetch policy = requests %v, error %v", requested, err)
+	if err != nil || len(requested) != 1 || requested[0].Kind != "directory" {
+		t.Fatalf("Bash policy = requests %v, error %v", requested, err)
 	}
 	oncePolicy := policy.Snapshot()
 	if err := applyCapability(oncePolicy, requested[0]); err != nil {
 		t.Fatal(err)
 	}
-	if !oncePolicy.NetworkAllowed() {
-		t.Fatal("once policy did not apply approved network capability")
+	if _, err := oncePolicy.ResolveWrite(filepath.Join(dir, "file.txt")); err != nil {
+		t.Fatalf("once policy did not apply approved directory capability: %v", err)
 	}
 	if !a.capabilityApprovalCurrent(version) {
 		t.Fatal("once capability changed the persistent policy epoch")
 	}
 	_, requestedAgain, _, err := a.toolCapabilityPolicy(tc, capabilityTestTool(t, a, tc.Name))
-	if err != nil || len(requestedAgain) != 1 || requestedAgain[0].Kind != "network" {
+	if err != nil || len(requestedAgain) != 1 || requestedAgain[0].Kind != "directory" {
 		t.Fatalf("once grant leaked into next tool call: requests %v, error %v", requestedAgain, err)
 	}
 }
@@ -141,12 +142,13 @@ func TestNewAgentDoesNotRestoreSessionCapabilityGrants(t *testing.T) {
 
 func TestCapabilityMetadataIsNotPassedToBusinessToolArguments(t *testing.T) {
 	a := capabilityTestAgent(t)
+	dir := t.TempDir()
 	args := map[string]any{
-		"url":                    "https://example.test/",
-		"requested_capabilities": []any{map[string]any{"kind": "network", "access": "outbound"}},
+		"command":                "echo hi",
+		"requested_capabilities": []any{map[string]any{"kind": "directory", "path": dir, "access": "write"}},
 	}
-	tc := messages.ToolCall{ID: "call-metadata", Name: "WebFetch", Arguments: args}
-	request := toolApprovalRequest(a, tc, "needs network", []protocol.CapabilityRequest{{Kind: "network", Access: "outbound"}})
+	tc := messages.ToolCall{ID: "call-metadata", Name: "Bash", Arguments: args}
+	request := toolApprovalRequest(a, tc, "needs directory", []protocol.CapabilityRequest{{Kind: "directory", Path: dir, Access: "write"}})
 	if request.ArgumentDigest == request.BusinessArgumentDigest {
 		t.Fatal("approval audit does not distinguish original model arguments from business arguments")
 	}
@@ -154,7 +156,7 @@ func TestCapabilityMetadataIsNotPassedToBusinessToolArguments(t *testing.T) {
 	if _, exists := ctx.Args["requested_capabilities"]; exists {
 		t.Fatal("harness capability metadata was passed to the business tool")
 	}
-	if ctx.Args["url"] != args["url"] {
+	if ctx.Args["command"] != args["command"] {
 		t.Fatalf("business argument was changed: %v", ctx.Args)
 	}
 }
@@ -169,21 +171,16 @@ func TestResumeSandboxSettingsCannotExceedCurrentConfigAuthorization(t *testing.
 		}
 	}
 	cfg := &config.Config{
-		NetworkAccess:                 false,
 		AdditionalDirectories:         []string{currentA},
 		AdditionalReadOnlyDirectories: []string{currentB},
 		DisallowedDirectories:         []string{filepath.Join(t.TempDir(), "current-deny")},
 	}
 	settings := session.Settings{
-		NetworkAccess:                 true,
 		AdditionalDirectories:         []string{currentA, oldOnly},
 		AdditionalReadOnlyDirectories: []string{currentB, oldOnly},
 		DisallowedDirectories:         []string{oldOnly},
 	}
 	applySessionSettingsToConfig(cfg, settings)
-	if cfg.NetworkAccess {
-		t.Fatal("saved session network access exceeded current configuration")
-	}
 	if len(cfg.AdditionalDirectories) != 1 || canonicalSandboxDirectory(cfg.AdditionalDirectories[0]) != canonicalSandboxDirectory(currentA) {
 		t.Fatalf("restored write directories exceed or lost current authorization: %v", cfg.AdditionalDirectories)
 	}
@@ -249,7 +246,6 @@ func TestSandboxSettingsChangeQuiescesAndDropsOldCapabilityGrants(t *testing.T) 
 
 func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *testing.T) {
 	cfg := isolatedTestConfig(t, "reload-tightening-model")
-	cfg.NetworkAccess = true
 	provider := &policyTestProvider{name: cfg.Model}
 	models := plugin.NewModelRegistry()
 	models.Register(provider)
@@ -263,14 +259,18 @@ func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *
 	if err := os.MkdirAll(settingsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(`{"network_access":false}`), 0o600); err != nil {
+	blocked := filepath.Join(cfg.Workspace, "blocked")
+	if err := os.MkdirAll(blocked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if !a.services.sandbox.NetworkAllowed() {
-		t.Fatal("test precondition: base policy must allow network before reload")
+	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(fmt.Sprintf(`{"disallowed_directories":[%q]}`, blocked)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.services.sandbox.ResolveWrite(filepath.Join(blocked, "file.txt")); err != nil {
+		t.Fatalf("test precondition: base policy must allow writing %q before reload: %v", blocked, err)
 	}
 
-	cmd := protocol.Command{ID: "reload-tightens-network", SessionID: protocol.SessionID(a.SessionID()),
+	cmd := protocol.Command{ID: "reload-tightens-dir", SessionID: protocol.SessionID(a.SessionID()),
 		Type: protocol.CommandReloadSettings, Reload: &protocol.ReloadCommand{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -284,8 +284,8 @@ func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.services.cfg.NetworkAccess || a.services.sandbox.NetworkAllowed() {
-		t.Fatal("reload did not publish the tightened network policy")
+	if _, err := a.services.sandbox.ResolveWrite(filepath.Join(blocked, "file.txt")); err == nil {
+		t.Fatal("reload did not publish the tightened directory policy")
 	}
 	if a.capabilities.capabilityRevoking {
 		t.Fatal("successful reload left sandbox dispatch frozen")
@@ -294,7 +294,6 @@ func TestCommandReloadSettingsQuiescesPolicyTighteningWithoutWaitingOnItself(t *
 
 func TestSettingsCandidateCannotPublishAfterSandboxRevisionChanges(t *testing.T) {
 	cfg := isolatedTestConfig(t, "stale-sandbox-candidate-model")
-	cfg.NetworkAccess = true
 	provider := &policyTestProvider{name: cfg.Model}
 	models := plugin.NewModelRegistry()
 	models.Register(provider)
@@ -304,21 +303,25 @@ func TestSettingsCandidateCannotPublishAfterSandboxRevisionChanges(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.CloseContext(context.Background()) })
+	blocked := filepath.Join(cfg.Workspace, "blocked")
+	if err := os.MkdirAll(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	candidate, err := a.prepareSettingsCandidate(cfg.Workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	change := protocol.Command{ID: "narrow-before-candidate-commit", SessionID: protocol.SessionID(a.SessionID()),
 		Type:          protocol.CommandSetSandboxPolicy,
-		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: false}}}
+		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{DisallowedDirectories: []string{blocked}}}}
 	if receipt := a.applyCommand(change); receipt.Rejected() {
 		t.Fatalf("sandbox tightening = %+v", receipt)
 	}
 	if err := a.commitSettingsCandidate(candidate); err == nil {
 		t.Fatal("stale candidate published after a newer sandbox policy")
 	}
-	if a.services.sandbox.NetworkAllowed() || a.services.cfg.NetworkAccess {
-		t.Fatal("stale candidate restored network access after tightening")
+	if _, err := a.services.sandbox.ResolveWrite(filepath.Join(blocked, "file.txt")); err == nil {
+		t.Fatal("stale candidate restored directory access after tightening")
 	}
 }
 
@@ -463,8 +466,6 @@ func (t *shadowCapabilityTool) Execute(ctx *tools.Context, args map[string]any) 
 func capabilityTestAgent(t *testing.T) *Agent {
 	t.Helper()
 	cfg := isolatedTestConfig(t, "capability-model")
-	// These tests exercise explicit grants from a network-disabled baseline.
-	cfg.NetworkAccess = false
 	provider := &policyTestProvider{name: cfg.Model}
 	models := plugin.NewModelRegistry()
 	models.Register(provider)

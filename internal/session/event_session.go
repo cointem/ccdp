@@ -24,8 +24,6 @@ type Settings struct {
 	PermissionPolicy              string   `json:"permission_policy,omitempty"`
 	AlwaysAllow                   []string `json:"always_allow,omitempty"`
 	AlwaysDeny                    []string `json:"always_deny,omitempty"`
-	NetworkAccess                 bool     `json:"network_access,omitempty"`
-	LocalDevelopmentNetwork       bool     `json:"local_development_network"`
 	AdditionalDirectories         []string `json:"additional_directories,omitempty"`
 	AdditionalReadOnlyDirectories []string `json:"additional_read_only_directories,omitempty"`
 	DisallowedDirectories         []string `json:"disallowed_directories,omitempty"`

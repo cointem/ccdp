@@ -19,7 +19,6 @@ func TestAllInternalWorkersRegistered(t *testing.T) {
 	got := workerdispatch.Registered()
 	for _, want := range []string{
 		execution.ExecutorArgument,
-		execution.FileWorkerArgument,
 		codemode.WorkerArgument,
 	} {
 		if !slices.Contains(got, want) {

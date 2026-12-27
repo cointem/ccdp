@@ -90,11 +90,6 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("denied root command = %#v", command)
 			}
 		}},
-		{line: "/config set network-access allow", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandSetSandboxPolicy || command.SandboxPolicy == nil || !command.SandboxPolicy.Policy.NetworkAccess {
-				t.Fatalf("network authorization command = %#v", command)
-			}
-		}},
 		{line: "/memory", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandQuery || command.Query == nil || command.Query.Kind != protocol.QueryMemory {
 				t.Fatalf("memory command = %#v", command)

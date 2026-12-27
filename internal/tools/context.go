@@ -63,9 +63,6 @@ type Context struct {
 	// Sandbox applies the shared file policy: host reads are allowed except
 	// explicit denies, while writes require an authorized root.
 	Sandbox *sandbox.Sandbox
-	// HostNetworkAllowed authorizes this invocation's in-process network
-	// adapters. Seatbelt does not constrain the harness process itself.
-	HostNetworkAllowed bool
 	// SpawnAgent admits one independent assignment and returns its stable identity.
 	SpawnAgent       func(SpawnAgentRequest) (protocol.AgentReceipt, error)
 	Sessions         protocol.SessionDirectory

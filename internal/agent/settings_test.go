@@ -43,7 +43,7 @@ func TestSettingsPublishHookSandbox(t *testing.T) {
 				cmd := protocol.Command{
 					ID: protocol.CommandID(nextRuntimeID("hook-policy")), Type: protocol.CommandSetSandboxPolicy,
 					SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{
-						NetworkAccess: cfg.NetworkAccess, DisallowedDirectories: dirs,
+						DisallowedDirectories: dirs,
 					}},
 				}
 				if entry == "reload" {
@@ -108,7 +108,7 @@ func TestSettingsDrainKeepsOwnerResponsiveAndPreservesQueuedRevision(t *testing.
 	entered := make(chan struct{})
 	var enteredOnce sync.Once
 	a.mu.Lock()
-	a.capabilities.capabilityGrants["test"] = protocol.CapabilityRequest{Kind: "network", Access: "outbound"}
+	a.capabilities.capabilityGrants["test"] = protocol.CapabilityRequest{Kind: "directory", Path: t.TempDir(), Access: "write"}
 	a.turn.turnCancel = func() { enteredOnce.Do(func() { close(entered) }) }
 	a.lifecycle.turnWG.Add(1)
 	a.mu.Unlock()

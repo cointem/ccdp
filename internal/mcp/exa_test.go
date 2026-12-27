@@ -111,7 +111,7 @@ func TestExaMCPWire(t *testing.T) {
 				t.Fatal(err)
 			}
 			tool := &mcpTool{client: client, def: client.Tools()[0]}
-			response, err := tool.Execute(&tools.Context{Context: t.Context(), HostNetworkAllowed: true}, map[string]any{"query": "example", "numResults": 1, "enableHighlights": true})
+			response, err := tool.Execute(&tools.Context{Context: t.Context()}, map[string]any{"query": "example", "numResults": 1, "enableHighlights": true})
 			wantInit := 1
 			if tc.interruptMethod == "initialize" {
 				wantInit = 2
@@ -170,10 +170,6 @@ func TestOnDemandMCPRegistry(t *testing.T) {
 		t.Fatal("offline discovery contacted the server or omitted its tool")
 	}
 	ctx := &tools.Context{Context: t.Context()}
-	if _, err := tool.Execute(ctx, nil); err == nil || requests.Load() != 0 {
-		t.Fatal("unauthorized call reached server")
-	}
-	ctx.HostNetworkAllowed = true
 	result, err := tool.Execute(ctx, nil)
 	if err != nil || result.Text != "registered response" || requests.Load() != 4 {
 		t.Fatalf("result=%+v requests=%d err=%v", result, requests.Load(), err)

@@ -10,28 +10,65 @@ import (
 	"ccdp/internal/hooks"
 )
 
-func TestNetworkAccessDefaultsAndExplicitOverrides(t *testing.T) {
+func TestNetworkAccessAlwaysEnabledInSandbox(t *testing.T) {
 	defaults := defaultConfig()
-	if !defaults.Sandbox().NetworkAllowed() {
-		t.Fatal("default sandbox must allow outbound network")
+	sb := defaults.Sandbox()
+	if !sb.NetworkAllowed() || !sb.LocalDevelopmentNetwork {
+		t.Fatal("default sandbox must allow outbound and local development networking")
 	}
-	for _, enabled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
-			cfg := defaultConfig()
-			src := Config{NetworkAccess: enabled}
-			value, err := json.Marshal(enabled)
-			if err != nil {
-				t.Fatal(err)
-			}
-			applyConfigFields(&cfg, &src, map[string]json.RawMessage{"network_access": value}, SourceUserFile, "config.json", true)
-			if cfg.Sandbox().NetworkAllowed() != enabled {
-				t.Fatalf("explicit network_access=%v was not respected", enabled)
-			}
-		})
+	// Legacy config files with network_access/local_development_network remain readable.
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"network_access":false,"local_development_network":false}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("CCDP_NETWORK_ACCESS", "false")
-	if Default().NetworkAccess {
-		t.Fatal("explicit environment override must disable network")
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("legacy network fields should be ignored, got: %v", err)
+	}
+	if !cfg.Sandbox().NetworkAllowed() || !cfg.Sandbox().LocalDevelopmentNetwork {
+		t.Fatal("sandbox must keep outbound and local development networking enabled")
+	}
+}
+
+func TestCCDPStateReadWriteBoundaries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ws := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Workspace = ws
+	cfg.SessionDir = filepath.Join(home, ".ccdp", "sessions")
+	cfg.RuntimeRoot = filepath.Join(home, ".ccdp", "runtime")
+	cfg.sourcePath = filepath.Join(home, ".ccdp", "config.json")
+
+	sessionLog := filepath.Join(cfg.SessionDir, "s1", "diagnostics.jsonl")
+	runtimeLog := filepath.Join(cfg.RuntimeRoot, "logs", "proc.log")
+	configFile := cfg.sourcePath
+	authFile := filepath.Join(home, ".ccdp", "auth.json")
+	for _, p := range []string{sessionLog, runtimeLog, configFile, authFile} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("data\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sb := cfg.Sandbox()
+	for _, readable := range []string{sessionLog, runtimeLog} {
+		if _, err := sb.ResolveRead(readable); err != nil {
+			t.Errorf("expected %s to be readable, got %v", readable, err)
+		}
+		if _, err := sb.ResolveWrite(readable); err == nil {
+			t.Errorf("expected %s to remain write-protected", readable)
+		}
+	}
+	for _, secret := range []string{configFile, authFile} {
+		if _, err := sb.ResolveRead(secret); err == nil {
+			t.Errorf("expected credential/config file %s to remain unreadable", secret)
+		}
+		if _, err := sb.ResolveWrite(secret); err == nil {
+			t.Errorf("expected credential/config file %s to remain unwritable", secret)
+		}
 	}
 }
 

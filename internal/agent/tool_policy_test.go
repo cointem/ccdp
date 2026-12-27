@@ -178,7 +178,6 @@ func TestPolicyCommandsPersistCandidateValues(t *testing.T) {
 			if kind == "sandbox" {
 				cmd = protocol.Command{Type: protocol.CommandSetSandboxPolicy,
 					SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{
-						NetworkAccess:         !a.services.cfg.NetworkAccess,
 						AdditionalDirectories: []string{filepath.Join(a.services.cfg.Workspace, "extra")},
 						DisallowedDirectories: []string{filepath.Join(a.services.cfg.Workspace, "blocked")},
 					}}}
@@ -307,7 +306,7 @@ func TestCodeNavigateRecordsExternalExecutionBeforePolicyTightening(t *testing.T
 	cmd := protocol.Command{
 		ID: "tighten-after-lsp", Type: protocol.CommandSetSandboxPolicy,
 		SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{
-			NetworkAccess: cfg.NetworkAccess, AdditionalDirectories: []string{writable}, DisallowedDirectories: []string{writable},
+			AdditionalDirectories: []string{writable}, DisallowedDirectories: []string{writable},
 		}},
 	}
 	receipt := submitTestCommand(t, a, cmd)
@@ -355,7 +354,6 @@ func TestExtraReviewMCPReloadAfterSandboxReset(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := testPersistenceConfig(t)
-	cfg.NetworkAccess = true
 	cfg.EnableProjectMemory = false
 	cfg.MCPServers = map[string]mcp.ServerConfig{"remote": {Transport: "sse", BaseURL: srv.URL, NetworkAuthorized: true}}
 	a, err := testNewWithOptions(t, &cfg, Options{EffectiveConfigFrozen: true, ProviderRegistry: frozenProviderRegistry(cfg.Model)})
@@ -366,8 +364,9 @@ func TestExtraReviewMCPReloadAfterSandboxReset(t *testing.T) {
 	if len(a.services.mcp.Names()) != 1 {
 		t.Fatal("fixture MCP did not start")
 	}
-	for i, allow := range []bool{false, true} {
-		cmd := protocol.Command{ID: protocol.CommandID(fmt.Sprintf("sandbox-%d", i)), SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandSetSandboxPolicy, SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{NetworkAccess: allow}}}
+	blocked := t.TempDir()
+	for i, disallowed := range [][]string{{blocked}, nil} {
+		cmd := protocol.Command{ID: protocol.CommandID(fmt.Sprintf("sandbox-%d", i)), SessionID: protocol.SessionID(a.SessionID()), Type: protocol.CommandSetSandboxPolicy, SandboxPolicy: &protocol.SetSandboxPolicy{Policy: protocol.SandboxPolicy{DisallowedDirectories: disallowed}}}
 		r := a.applySandboxPolicy(cmd)
 		if r.Rejected() {
 			t.Fatal(r.Error)

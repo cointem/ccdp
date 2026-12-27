@@ -114,7 +114,7 @@ func (c *managedClient) Snapshot(ctx context.Context) (protocol.SessionView, err
 					Model:     protocol.ModelBinding{Model: s.Model, Provider: s.Provider, Endpoint: s.Endpoint},
 
 					Permission: protocol.PermissionPolicy{Mode: s.PermissionPolicy, AlwaysAllow: s.AlwaysAllow, AlwaysDeny: s.AlwaysDeny, Revision: changed.Revision},
-					Sandbox: protocol.SandboxPolicy{NetworkAccess: s.NetworkAccess, LocalDevelopmentNetwork: s.LocalDevelopmentNetwork,
+					Sandbox: protocol.SandboxPolicy{
 						AdditionalDirectories:         s.AdditionalDirectories,
 						AdditionalReadOnlyDirectories: s.AdditionalReadOnlyDirectories,
 						DisallowedDirectories:         s.DisallowedDirectories, Revision: changed.Revision},

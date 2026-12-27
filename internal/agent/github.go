@@ -11,7 +11,7 @@ import (
 	"ccdp/internal/permissions"
 )
 
-func (a *Agent) localCommandContext(ctx context.Context, argv []string, network bool) (string, error) {
+func (a *Agent) localCommandContext(ctx context.Context, argv []string) (string, error) {
 	if len(argv) == 0 {
 		return "", fmt.Errorf("empty command")
 	}
@@ -38,9 +38,6 @@ func (a *Agent) localCommandContext(ctx context.Context, argv []string, network 
 		if decision != permissions.DecisionAllow {
 			return "", fmt.Errorf("command requires the typed runtime approval gate: %s", reason)
 		}
-	}
-	if network && (sb == nil || !sb.NetworkAllowed()) {
-		return "", fmt.Errorf("network command denied: no network capability is authorized")
 	}
 	envPurpose := execution.EnvironmentGit
 	if argv[0] == "gh" {
@@ -82,7 +79,7 @@ func (a *Agent) GitHubStatusContext(ctx context.Context) string {
 	if ghErr != nil {
 		sb.WriteString("gh: not installed — install the GitHub CLI to use /pr-comments and /commit-push-pr\n")
 	} else {
-		ver, err := a.localCommandContext(ctx, []string{"gh", "--version"}, true)
+		ver, err := a.localCommandContext(ctx, []string{"gh", "--version"})
 		if err != nil {
 			fmt.Fprintf(&sb, "gh: unavailable — %s\n", commandDiagnostic(ver, err))
 		} else {
@@ -94,7 +91,7 @@ func (a *Agent) GitHubStatusContext(ctx context.Context) string {
 		}
 	}
 
-	remote, err := a.localCommandContext(ctx, []string{"git", "remote", "get-url", "origin"}, false)
+	remote, err := a.localCommandContext(ctx, []string{"git", "remote", "get-url", "origin"})
 	if err != nil {
 		if isMissingRepository(remote) {
 			remote = "(no origin remote)"
@@ -107,7 +104,7 @@ func (a *Agent) GitHubStatusContext(ctx context.Context) string {
 	}
 	fmt.Fprintf(&sb, "remote: %s\n", sanitizeRemoteURL(remote))
 
-	branchOutput, branchErr := a.localCommandContext(ctx, []string{"git", "branch", "--show-current"}, false)
+	branchOutput, branchErr := a.localCommandContext(ctx, []string{"git", "branch", "--show-current"})
 	branch := strings.TrimSpace(branchOutput)
 	if branchErr != nil {
 		branch = ""
@@ -119,7 +116,7 @@ func (a *Agent) GitHubStatusContext(ctx context.Context) string {
 		sb.WriteString("pr: unavailable — gh not installed\n")
 	} else {
 		fmt.Fprintf(&sb, "branch: %s\n", branch)
-		url, urlErr := a.localCommandContext(ctx, []string{"gh", "pr", "view", "--json", "url", "--jq", ".url", branch}, true)
+		url, urlErr := a.localCommandContext(ctx, []string{"gh", "pr", "view", "--json", "url", "--jq", ".url", branch})
 		if urlErr != nil {
 			fmt.Fprintf(&sb, "pr: unavailable — %s\n", commandDiagnostic(url, urlErr))
 		} else if url != "" {

@@ -548,6 +548,7 @@ func prepareProcessEnvironment(env []string, policy *sandbox.Sandbox) ([]string,
 	entries = setEnvironment(entries, "TMPDIR", scratch)
 	entries = setEnvironment(entries, "TMP", scratch)
 	entries = setEnvironment(entries, "TEMP", scratch)
+	entries = setEnvironment(entries, "TMPPREFIX", filepath.Join(scratch, "zsh"))
 	entries = setEnvironment(entries, "XDG_RUNTIME_DIR", scratch)
 	entries = setEnvironment(entries, "XDG_CACHE_HOME", cache)
 	entries = setEnvironment(entries, "GOCACHE", filepath.Join(cache, "go-build"))

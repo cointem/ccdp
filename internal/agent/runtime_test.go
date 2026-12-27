@@ -527,7 +527,7 @@ func TestResumeRestoresWorkspaceAndModel(t *testing.T) {
 	if ag.services.cfg.Workspace != restored || ag.services.cfg.Model != "restored-model" {
 		t.Fatalf("restored context = %q/%q", ag.services.cfg.Workspace, ag.services.cfg.Model)
 	}
-	if ag.services.cfg.PermissionMode != "auto" || !ag.services.cfg.LocalDevelopmentNetwork {
+	if ag.services.cfg.PermissionMode != "auto" || !ag.services.sandbox.NetworkAllowed() || !ag.services.sandbox.LocalDevelopmentNetwork {
 		t.Fatal("snapshot without settings changed the current development boundary")
 	}
 	if ag.Usage().TurnCount != 4 {

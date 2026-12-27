@@ -642,13 +642,6 @@ func (m *Manager) ToolNames() map[string][]string {
 	return out
 }
 
-// ToolRequiresHostNetwork checks the resolved tool's actual transport. A
-// same-named replacement never inherits an MCP connection's capabilities.
-func ToolRequiresHostNetwork(tool tools.Tool) bool {
-	mcpTool, ok := tool.(*mcpTool)
-	return ok && mcpTool.client.RequiresHostNetwork()
-}
-
 // RegisterTools wraps every advertised tool as a tools.Tool and registers it
 // into the registry under the "mcp" scope. Each tool is published under its
 // qualified name (`mcp__<server>__<tool>`). Ambiguous qualified names are
@@ -761,7 +754,7 @@ func (t *mcpTool) Description() string {
 }
 
 func (t *mcpTool) Parameters() map[string]any {
-	return tools.WithCapabilityRequest(t.InputSchema())
+	return t.InputSchema()
 }
 
 func (t *mcpTool) InputSchema() map[string]any {
@@ -773,9 +766,6 @@ func (t *mcpTool) InputSchema() map[string]any {
 
 func (t *mcpTool) Execute(ctx *tools.Context, args map[string]any) (tools.Result, error) {
 	var result tools.Result
-	if t.client.RequiresHostNetwork() && !ctx.HostNetworkAllowed {
-		return result, fmt.Errorf("remote MCP tool %s requires per-call outbound network authorization", t.Name())
-	}
 	var err error
 	result.Text, err = t.client.call(ctx, t.def.Name, args, &result.Data)
 	return result, err

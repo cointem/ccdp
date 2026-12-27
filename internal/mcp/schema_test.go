@@ -18,9 +18,9 @@ func TestMCPValidatesOriginalSchemaRootsAndHostMetadataSeparately(t *testing.T) 
 	registry := tools.NewRegistry()
 	registry.Register(tool)
 	lease := registry.Acquire()
-	args := map[string]any{"id": json.Number("9007199254740993"), "requested_capabilities": []any{map[string]any{"kind": "network"}}}
+	args := map[string]any{"id": json.Number("9007199254740993")}
 	if _, err := lease.PrepareArguments(tool.Name(), args); err != nil {
-		t.Fatalf("host metadata broke the original input schema: %v", err)
+		t.Fatalf("input schema validation failed: %v", err)
 	}
 	if err := lease.ValidateOutput(tool.Name(), json.RawMessage(`{"id":9007199254740993}`)); err != nil {
 		t.Fatalf("output references lost their original root: %v", err)

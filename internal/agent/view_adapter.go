@@ -162,7 +162,7 @@ func (a *Agent) settingsSnapshotLocked() protocol.SettingsSnapshot {
 		Model: protocol.ModelBinding{Model: b.model, Provider: b.provider, Endpoint: b.endpoint, BindingVersion: b.version},
 
 		Permission: protocol.PermissionPolicy{Mode: string(a.services.perms.CurrentMode()), AlwaysAllow: append([]string(nil), a.services.cfg.AlwaysAllow...), AlwaysDeny: append([]string(nil), a.services.cfg.AlwaysDeny...), Revision: a.sequences.settingsRev},
-		Sandbox: protocol.SandboxPolicy{NetworkAccess: a.services.cfg.NetworkAccess, LocalDevelopmentNetwork: a.services.cfg.LocalDevelopmentNetwork,
+		Sandbox: protocol.SandboxPolicy{
 			AdditionalDirectories:         append([]string(nil), a.services.cfg.AdditionalDirectories...),
 			AdditionalReadOnlyDirectories: append([]string(nil), a.services.cfg.AdditionalReadOnlyDirectories...),
 			DisallowedDirectories:         append([]string(nil), a.services.cfg.DisallowedDirectories...), Revision: a.sequences.settingsRev},

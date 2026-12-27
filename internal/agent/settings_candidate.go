@@ -143,7 +143,7 @@ func (a *Agent) commitSettingsCandidateContext(ctx context.Context, candidate *s
 	}
 	oldCfg := a.services.cfg.Clone()
 	oldSandbox := a.services.sandbox
-	sandboxPolicyChanged := oldCfg.Workspace != candidate.cfg.Workspace || oldCfg.NetworkProxy != candidate.cfg.NetworkProxy || oldCfg.NetworkAccess != candidate.cfg.NetworkAccess || oldCfg.LocalDevelopmentNetwork != candidate.cfg.LocalDevelopmentNetwork ||
+	sandboxPolicyChanged := oldCfg.Workspace != candidate.cfg.Workspace || oldCfg.NetworkProxy != candidate.cfg.NetworkProxy ||
 		!equalStringSlice(oldCfg.AdditionalDirectories, candidate.cfg.AdditionalDirectories) ||
 		!equalStringSlice(oldCfg.AdditionalReadOnlyDirectories, candidate.cfg.AdditionalReadOnlyDirectories) ||
 		!equalStringSlice(oldCfg.DisallowedDirectories, candidate.cfg.DisallowedDirectories)
@@ -298,8 +298,6 @@ func (a *Agent) settingsForCandidateLocked(candidate *settingsCandidate) session
 	settings.PermissionPolicy = string(candidate.mode)
 	settings.AlwaysAllow = append([]string(nil), candidate.cfg.AlwaysAllow...)
 	settings.AlwaysDeny = append([]string(nil), candidate.cfg.AlwaysDeny...)
-	settings.NetworkAccess = candidate.cfg.NetworkAccess
-	settings.LocalDevelopmentNetwork = candidate.cfg.LocalDevelopmentNetwork
 	settings.AdditionalDirectories = append([]string(nil), candidate.cfg.AdditionalDirectories...)
 	settings.AdditionalReadOnlyDirectories = append([]string(nil), candidate.cfg.AdditionalReadOnlyDirectories...)
 	settings.DisallowedDirectories = append([]string(nil), candidate.cfg.DisallowedDirectories...)
@@ -497,9 +495,6 @@ func (scope *sandboxQuiescence) drain() error {
 	}
 	if err := waitGroupContext(ctx, scope.operations); err != nil {
 		stopErr = errors.Join(stopErr, fmt.Errorf("wait for active runtime operations: %w", err))
-	}
-	if scope.resources != nil {
-		scope.resources.RetireFileWorkers()
 	}
 	if scope.policy != nil && scope.policy.ExternalExecutionPossible() {
 		reason := "a local process may have descendants retaining the previous Seatbelt policy"

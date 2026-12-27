@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,9 +19,6 @@ func (j *Job) publishRemote(ctx context.Context) (string, error) {
 		}
 		b, _ := json.MarshalIndent(*state, "", "  ")
 		return string(b), nil
-	}
-	if !policy.NetworkAllowed() {
-		return fmt.Sprintf("local commit %s retained", state.Commit), errors.New("push/PR requires network capability")
 	}
 	remoteURL, e := j.Git(ctx, "remote", "get-url", "--push", plan.Remote)
 	if e != nil {

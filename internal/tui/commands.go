@@ -491,27 +491,12 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 				policy.Mode = string(mode)
 				return m, m.submitCommand(protocol.Command{Type: protocol.CommandSetPermissionPolicy,
 					PermissionPolicy: &protocol.SetPermissionPolicy{Policy: policy}}, "permission mode change submitted")
-			case "network-access":
-				var allowed bool
-				switch strings.ToLower(val) {
-				case "allow", "on", "true":
-					allowed = true
-				case "deny", "off", "false":
-					allowed = false
-				default:
-					m.pushLog("error", "usage: /config set network-access <allow|deny>")
-					return m, nil
-				}
-				policy := m.sandboxPolicy()
-				policy.NetworkAccess = allowed
-				return m, m.submitCommand(protocol.Command{Type: protocol.CommandSetSandboxPolicy,
-					SandboxPolicy: &protocol.SetSandboxPolicy{Policy: policy}}, "network access authorization change submitted")
 			default:
-				m.pushLog("error", "/config set supports: model, mode, network-access (others are read-only)")
+				m.pushLog("error", "/config set supports: model, mode (others are read-only)")
 			}
 			return m, nil
 		}
-		m.pushLog("error", "usage: /config  |  /config set <model|mode|network-access> <value>")
+		m.pushLog("error", "usage: /config  |  /config set <model|mode> <value>")
 
 	case "doctor":
 		return m, m.runQuery(protocol.QueryDoctor, "diagnostics report requested")
@@ -830,12 +815,9 @@ func formatSandboxPolicy(workspace string, policy protocol.SandboxPolicy, runtim
 		}
 		return "\n  - " + strings.Join(values, "\n  - ")
 	}
-	network := "not authorized"
-	if policy.NetworkAccess {
-		network = "authorized"
-		if runtime.NetworkProxy != "" {
-			network += " via trusted proxy " + runtime.NetworkProxy
-		}
+	network := "enabled"
+	if runtime.NetworkProxy != "" {
+		network += " via trusted proxy " + runtime.NetworkProxy
 	}
 	grants := make([]string, 0, len(runtime.SessionGrants))
 	for _, grant := range runtime.SessionGrants {
@@ -853,7 +835,7 @@ func formatSandboxPolicy(workspace string, policy protocol.SandboxPolicy, runtim
 	if runtime.Detail != "" {
 		status += "; " + runtime.Detail
 	}
-	return fmt.Sprintf("Confirmed sandbox policy (revision %d)\nEnvironment: %s\nWorkspace: %s\nScratch/cache: %s\nAdditional writable roots:%s\nAdditional read-only roots:%s\nDenied roots:%s\nNetwork access: %s\nLocal development TCP: %t\nSession-only grants:%s\nRuntime status: %s",
+	return fmt.Sprintf("Confirmed sandbox policy (revision %d)\nEnvironment: %s\nWorkspace: %s\nScratch/cache: %s\nAdditional writable roots:%s\nAdditional read-only roots:%s\nDenied roots:%s\nNetwork: %s\nSession-only grants:%s\nRuntime status: %s",
 		policy.Revision, runtime.EnvironmentID, workspace, runtime.ScratchDir, list(policy.AdditionalDirectories),
-		list(policy.AdditionalReadOnlyDirectories), list(policy.DisallowedDirectories), network, policy.LocalDevelopmentNetwork, list(grants), status)
+		list(policy.AdditionalReadOnlyDirectories), list(policy.DisallowedDirectories), network, list(grants), status)
 }

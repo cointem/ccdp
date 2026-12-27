@@ -130,8 +130,6 @@ type PermissionPolicy struct {
 }
 
 type SandboxPolicy struct {
-	NetworkAccess                 bool     `json:"network_access"`
-	LocalDevelopmentNetwork       bool     `json:"local_development_network"`
 	AdditionalDirectories         []string `json:"additional_directories,omitempty"`
 	AdditionalReadOnlyDirectories []string `json:"additional_read_only_directories,omitempty"`
 	DisallowedDirectories         []string `json:"disallowed_directories,omitempty"`
@@ -144,16 +142,11 @@ type RevokeCapabilities struct {
 }
 
 // CapabilityRequest is a concrete resource request attached to one tool
-// invocation. Directory grants distinguish read from write; outbound network
-// and localhost services are separate capabilities.
+// invocation. Directory grants authorize writes outside the workspace.
 type CapabilityRequest struct {
-	Kind      string `json:"kind"`
-	Path      string `json:"path,omitempty"`
-	Access    string `json:"access,omitempty"`
-	Direction string `json:"direction,omitempty"`
-	Protocol  string `json:"protocol,omitempty"`
-	Address   string `json:"address,omitempty"`
-	Port      uint16 `json:"port,omitempty"`
+	Kind   string `json:"kind"`
+	Path   string `json:"path,omitempty"`
+	Access string `json:"access,omitempty"`
 }
 
 type CapabilityScope string
