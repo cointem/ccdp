@@ -160,7 +160,7 @@ func (a *Agent) loadStepExternalContext(step *stepRuntime) error {
 	a.mu.Unlock()
 	if blocked || execution.CheckEnvironment(step.policy) != nil {
 		step.systemBlocks = prompt.SystemBlocks(step.cfg, step.sessionStartAt, step.sessionID, "", "")
-		step.loadRuntimeContext("", true)
+		step.loadRuntimeContext("", "", true)
 		return nil
 	}
 	instructions, inputErr := workspace.LoadInstructionsChecked(step.cfg.Workspace, step.policy.ResolveRead)
@@ -169,6 +169,11 @@ func (a *Agent) loadStepExternalContext(step *stepRuntime) error {
 		return &stepInputError{err: fmt.Errorf("load project instructions: %w", inputErr)}
 	}
 	step.instructions = instructions
+	pathRules, inputErr := workspace.LoadPathRulesChecked(step.cfg.Workspace, step.policy.ResolveRead)
+	if inputErr != nil {
+		a.releaseStepContext(*step)
+		return &stepInputError{err: fmt.Errorf("load project rules: %w", inputErr)}
+	}
 	skillStore := step.skillStore
 	if skillStore != nil && !step.isolated {
 		home, _ := os.UserHomeDir()
@@ -184,8 +189,53 @@ func (a *Agent) loadStepExternalContext(step *stepRuntime) error {
 		a.releaseStepContext(*step)
 		return &stepInputError{err: fmt.Errorf("load project memory: %w", inputErr)}
 	}
-	step.loadRuntimeContext(memory, false)
+	rulesSection := workspace.RenderMatchedRules(pathRules, touchedWorkspacePaths(step.cfg.Workspace, step.history))
+	step.loadRuntimeContext(memory, rulesSection, false)
 	return nil
+}
+
+func touchedWorkspacePaths(workspaceRoot string, history []messages.Message) []string {
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var paths []string
+	record := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		var rel string
+		if filepath.IsAbs(raw) {
+			r, rerr := filepath.Rel(absRoot, raw)
+			if rerr != nil || !filepath.IsLocal(r) {
+				return
+			}
+			rel = filepath.ToSlash(r)
+		} else {
+			cleaned := filepath.Clean(raw)
+			if !filepath.IsLocal(cleaned) {
+				return
+			}
+			rel = filepath.ToSlash(cleaned)
+		}
+		if rel == "." || rel == "" || seen[rel] {
+			return
+		}
+		seen[rel] = true
+		paths = append(paths, rel)
+	}
+	for _, m := range history {
+		for _, tc := range m.ToolCalls {
+			for _, key := range []string{"file_path", "path", "file"} {
+				if p, ok := tc.Arguments[key].(string); ok {
+					record(p)
+				}
+			}
+		}
+	}
+	return paths
 }
 
 // releaseStepContext releases a step's frozen lease and clears its child-session

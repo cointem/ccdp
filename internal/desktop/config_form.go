@@ -28,8 +28,9 @@ type providerForm struct {
 }
 
 type configFormValues struct {
-	Model, FallbackModel, PermissionMode string
-	Providers                            []*providerForm
+	Model, FallbackModel, PermissionMode                   string
+	EnableProjectMemory, MemoryReadOnly, MemoryHistory     bool
+	Providers                                              []*providerForm
 }
 
 type configForm struct {
@@ -48,10 +49,13 @@ func loadConfigForm(path string) (*configForm, error) {
 	// Decode only file-backed values. Environment overrides, including resolved
 	// credentials, must never be copied into a user's configuration file.
 	var fields struct {
-		Model          string                           `json:"model"`
-		FallbackModel  string                           `json:"fallback_model"`
-		PermissionMode string                           `json:"permission_mode"`
-		Providers      map[string]config.ProviderConfig `json:"providers"`
+		Model               string                           `json:"model"`
+		FallbackModel       string                           `json:"fallback_model"`
+		PermissionMode      string                           `json:"permission_mode"`
+		EnableProjectMemory bool                             `json:"enable_project_memory"`
+		MemoryReadOnly      bool                             `json:"memory_read_only"`
+		MemoryHistory       bool                             `json:"memory_history"`
+		Providers           map[string]config.ProviderConfig `json:"providers"`
 	}
 	if err := json.Unmarshal([]byte(file.Text), &fields); err != nil {
 		return nil, err
@@ -59,7 +63,10 @@ func loadConfigForm(path string) (*configForm, error) {
 	if fields.PermissionMode == "" {
 		fields.PermissionMode = "auto"
 	}
-	values := configFormValues{Model: fields.Model, FallbackModel: fields.FallbackModel, PermissionMode: fields.PermissionMode}
+	values := configFormValues{
+		Model: fields.Model, FallbackModel: fields.FallbackModel, PermissionMode: fields.PermissionMode,
+		EnableProjectMemory: fields.EnableProjectMemory, MemoryReadOnly: fields.MemoryReadOnly, MemoryHistory: fields.MemoryHistory,
+	}
 	for _, id := range slices.Sorted(maps.Keys(fields.Providers)) {
 		stored := fields.Providers[id]
 		provider := &providerForm{originalID: id, ID: id, BaseURL: stored.BaseURL,
@@ -205,6 +212,15 @@ func (f *configForm) save(path string) error {
 	}
 	if f.PermissionMode != f.initial.PermissionMode {
 		setOptionalText(doc, "permission_mode", f.PermissionMode)
+	}
+	if f.EnableProjectMemory != f.initial.EnableProjectMemory {
+		doc["enable_project_memory"] = f.EnableProjectMemory
+	}
+	if f.MemoryReadOnly != f.initial.MemoryReadOnly {
+		doc["memory_read_only"] = f.MemoryReadOnly
+	}
+	if f.MemoryHistory != f.initial.MemoryHistory {
+		doc["memory_history"] = f.MemoryHistory
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
+	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/projectmemory"
 	"ccdp/internal/protocol"
@@ -327,5 +328,96 @@ func TestMemoryHistoryOversizedSnapshotDoesNotSpendOrAdvance(t *testing.T) {
 	defer job.Close()
 	if job.Cursor != 0 {
 		t.Fatal("oversized input consumed history")
+	}
+}
+
+func TestMemoryConsolidateDryRunApplyAndConflict(t *testing.T) {
+	var calls atomic.Int32
+	p := &childRuntimeTestProvider{name: "memory-consolidate", stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+		if !strings.Contains(fmt.Sprint(req.Messages), "Consolidate durable project memories") {
+			return llm.StreamResult{Text: "ok", FinishReason: "stop"}, nil
+		}
+		calls.Add(1)
+		return llm.StreamResult{
+			FinishReason: "stop",
+			Text: `{"merges":[{"target_id":"pkg-1","source_ids":["pkg-2"],"title":"Package manager","kind":"feedback","body":"Use pnpm instead of npm.\n\n**Why:** Lockfile consistency.\n**How to apply:** All JS commands."}],"updates":[],"retires":[{"id":"old-freeze","reason":"freeze ended"}]}`,
+		}, nil
+	}}
+	a := newMemoryProviderAgent(t, p, false)
+	cfg := a.configSnapshot()
+	store, _ := projectMemoryStore(cfg, false)
+	ctx := context.Background()
+	for _, e := range []projectmemory.Entry{
+		{ID: "pkg-1", Kind: "feedback", Body: "Use pnpm."},
+		{ID: "pkg-2", Kind: "feedback", Body: "Avoid npm."},
+		{ID: "old-freeze", Kind: "project", Body: "Merge freeze ends 2025-01-01."},
+	} {
+		if _, err := store.Update(ctx, e, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	preview, err := a.consolidateMemory(ctx, cfg, true)
+	if err != nil || !strings.Contains(preview, "Dry run") || !strings.Contains(preview, "merge pkg-2 -> pkg-1") {
+		t.Fatalf("dry-run: %q %v", preview, err)
+	}
+	if entries, _ := store.List(); len(entries) != 3 {
+		t.Fatalf("dry-run modified notes: %+v", entries)
+	}
+
+	report, err := a.consolidateMemory(ctx, cfg, false)
+	if err != nil || !strings.Contains(report, "merged 1, updated 0, retired 1") {
+		t.Fatalf("consolidate: %q %v", report, err)
+	}
+	entries, _ := store.List()
+	if len(entries) != 1 || entries[0].ID != "pkg-1" || !strings.Contains(entries[0].Body, "Lockfile consistency") {
+		t.Fatalf("unexpected consolidated notes: %+v", entries)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls=%d, want 2", calls.Load())
+	}
+}
+
+func TestPathScopedRulesInjectLazilyViaRuntimeContext(t *testing.T) {
+	a := newMemoryAgent(t)
+	defer a.Close()
+	ws := a.configSnapshot().Workspace
+	rulesDir := ws + "/.ccdp/rules"
+	if err := os.MkdirAll(rulesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ws+"/internal/api", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rulesDir+"/api.md", []byte("---\npaths:\n  - \"internal/api/**/*.go\"\n---\nValidate every API request."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Before touching any matching file, the conditional rule must not appear.
+	step1, err := a.beginStepChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req1 := fmt.Sprint(a.buildRequestForStep(step1).Messages)
+	a.releaseStepContext(step1)
+	if strings.Contains(req1, "Validate every API request.") {
+		t.Fatalf("path-scoped rule injected before matching path was touched: %s", req1)
+	}
+
+	// Simulate a Read tool call on a matching path in conversation history.
+	if err := a.persistHistory([]messages.Message{
+		{ID: "u1", Role: messages.RoleUser, Content: "Check handler"},
+		{ID: "a1", Role: messages.RoleAssistant, ToolCalls: []messages.ToolCall{{ID: "tc1", Name: "Read", Arguments: map[string]any{"file_path": "internal/api/handler.go"}}}},
+		{ID: "t1", Role: messages.RoleTool, ToolCallID: "tc1", Content: "package api"},
+	}, "touch-api"); err != nil {
+		t.Fatal(err)
+	}
+	step2, err := a.beginStepChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2 := fmt.Sprint(a.buildRequestForStep(step2).Messages)
+	a.releaseStepContext(step2)
+	if !strings.Contains(req2, `<runtime_context section="rules">`) || !strings.Contains(req2, "Validate every API request.") {
+		t.Fatalf("matched path-scoped rule not injected via runtime_context: %s", req2)
 	}
 }

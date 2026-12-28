@@ -325,6 +325,11 @@ func (p *settingsPage) generalView(c *ui.Context, card ui.Color, path string) {
 			})
 		})
 	})
+	settingsCard(c, card, "长期记忆", func() {
+		ui.Checkbox(c, &f.EnableProjectMemory, "开启长期记忆（默认按项目隔离）")
+		ui.Checkbox(c, &f.MemoryReadOnly, "只读模式（仅读取，不自动写入）").Disabled(!f.EnableProjectMemory)
+		ui.Checkbox(c, &f.MemoryHistory, "后台历史提取与自动语义整理").Disabled(!f.EnableProjectMemory || f.MemoryReadOnly)
+	})
 	settingsCard(c, card, "配置文件", func() {
 		ui.Text(c, path).Selectable().FontSize(13).TextColor(c.Theme().TextMuted)
 	})

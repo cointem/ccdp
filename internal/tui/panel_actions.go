@@ -113,9 +113,6 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.picker == nil {
 		return m, nil
 	}
-	if m.picker.action.Kind == selectorHooks {
-		return m.handleHooksBrowserKey(msg)
-	}
 	if m.picker.action.Kind == selectorEffort && msg.String() != "enter" && msg.String() != "esc" && msg.String() != "ctrl+c" {
 		return m, m.adjustEffort(msg)
 	}
@@ -190,7 +187,21 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, restoreMouseCmd()
-	case "esc", "ctrl+c":
+	case "esc":
+		switch m.picker.action.Kind {
+		case selectorHooksDetail:
+			m.openHooksBrowser(protocol.HooksReport{Events: m.hooksEvents})
+			return m, nil
+		case selectorRewindAction:
+			if m.rewind != nil {
+				m.openRewindPicker(protocol.RewindReport{Entries: m.rewind.entries})
+				return m, nil
+			}
+		}
+		m.picker = nil
+		m.syncViewportHeight()
+		return m, restoreMouseCmd()
+	case "ctrl+c":
 		m.picker = nil
 		m.syncViewportHeight()
 		return m, restoreMouseCmd()
@@ -265,7 +276,6 @@ type selectorPanel struct {
 	Selector
 	action       selectorAction
 	effortMotion effortMotion
-	hooks        *hooksBrowserState
 	buf          string
 	inline       bool
 }

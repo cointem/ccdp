@@ -280,7 +280,14 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "rewind":
-		if len(args) == 0 || args[0] == "list" || args[0] == "create" || args[0] == "prepare" || args[0] == "apply" || args[0] == "recover" {
+		if m.hasSnapshot && m.snapshot.Goal != nil && m.snapshot.Goal.Status == protocol.GoalActive {
+			m.pushStatus("/rewind is unavailable while a goal is active; pause or stop /goal first")
+			return m, nil
+		}
+		if len(args) == 0 {
+			return m, m.runQuery(protocol.QueryRewind, "正在加载回退历史…")
+		}
+		if args[0] == "list" || args[0] == "create" || args[0] == "prepare" || args[0] == "apply" || args[0] == "recover" {
 			workflow, err := commands.ParseCodingWorkflow(cmd, args)
 			if err != nil {
 				m.pushLog("error", err.Error())
@@ -418,9 +425,15 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 		}
 		p := &protocol.ProjectMemoryCommand{}
 		switch strings.ToLower(args[0]) {
-		case "on", "off", "readonly", "tidy":
+		case "on", "off", "readonly":
 			if len(args) == 1 {
-				p.Action = map[string]string{"on": "enable", "off": "disable", "readonly": "readonly", "tidy": "tidy"}[strings.ToLower(args[0])]
+				p.Action = map[string]string{"on": "enable", "off": "disable", "readonly": "readonly"}[strings.ToLower(args[0])]
+			}
+		case "consolidate":
+			if len(args) == 1 {
+				p.Action = "consolidate"
+			} else if len(args) == 2 && args[1] == "--dry-run" {
+				p.Action, p.DryRun = "consolidate", true
 			}
 		case "history":
 			if len(args) == 2 && (args[1] == "on" || args[1] == "off") {
@@ -466,7 +479,7 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 		if p.Action != "" {
 			return m, m.submitCommand(protocol.Command{Type: protocol.CommandProjectMemory, ProjectMemory: p}, "memory command submitted")
 		}
-		m.pushLog("error", "usage: /memory [on|readonly|off|read <id>|search <text>|save [--user] <text>|edit <id> <old> | <new>|delete <id>|tidy|history on|off|extract [session-id]]")
+		m.pushLog("error", "usage: /memory [on|readonly|off|read <id>|search <text>|save [--user] <text>|edit <id> <old> | <new>|delete <id>|consolidate [--dry-run]|history on|off|extract [session-id]]")
 		return m, nil
 
 	case "reload":

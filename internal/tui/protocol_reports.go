@@ -142,6 +142,13 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 			return
 		}
 		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
+	} else if msg.report.Kind == protocol.QueryRewind {
+		var report protocol.RewindReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openRewindPicker(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
 	} else {
 		text := strings.TrimSpace(msg.report.Text)
 		if text == "" {
@@ -251,6 +258,10 @@ func (m *Model) applyRecoveredOperations(msg operationsRecoveredMsg) {
 			receipt.Error = &protocol.CommandError{Code: code, Message: done.Error}
 		}
 		m.applyReceipt(receipt, op.Purpose)
+		if m.handleRewindPrepareResult(op.CommandID, receipt.Rejected(), done.Output) {
+			continue
+		}
+		m.applyRewindDraftIfMatching(op.CommandID, !receipt.Rejected())
 		if report && strings.TrimSpace(done.Output) != "" {
 			kind := "system"
 			if receipt.Rejected() {
@@ -364,6 +375,19 @@ func (m *Model) executeSelectorAction(action selectorAction, optionID string) te
 			PermissionPolicy: &protocol.SetPermissionPolicy{Policy: policy}}, "permission mode → "+optionID)
 	case selectorResume:
 		return m.openResumeSession(optionID)
+	case selectorHooks:
+		return m.openHooksEventDetail(optionID)
+	case selectorHooksDetail:
+		if optionID == "back" {
+			m.openHooksBrowser(protocol.HooksReport{Events: m.hooksEvents})
+		}
+		return nil
+	case selectorRewind:
+		return m.openRewindActionPicker(optionID)
+	case selectorRewindAction:
+		return m.executeRewindAction(optionID)
+	case selectorRewindApply:
+		return m.executeRewindApply(optionID)
 	}
 	return nil
 }
@@ -383,6 +407,32 @@ func (m *Model) pendingChildInteraction() *protocol.ChildSession {
 // Keep structured artifacts machine-readable on disk while presenting review
 // locations and explicit next actions in the terminal transcript.
 func codingReport(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "[") {
+		var points []struct {
+			ID        string    `json:"id"`
+			Before    string    `json:"before"`
+			Summary   string    `json:"summary"`
+			CreatedAt time.Time `json:"created_at"`
+		}
+		if json.Unmarshal([]byte(trimmed), &points) == nil {
+			if len(points) == 0 {
+				return "暂无检查点。输入 /rewind 可打开交互式回退，或 /rewind create [说明] 创建检查点。"
+			}
+			if points[0].ID != "" {
+				var b strings.Builder
+				fmt.Fprintf(&b, "检查点列表（共 %d 个）：\n", len(points))
+				for _, p := range points {
+					kind := "文件级"
+					if p.Before != "" {
+						kind = "全量快照"
+					}
+					fmt.Fprintf(&b, "  • %s  [%s]  %s\n", p.ID, kind, strings.Join(strings.Fields(p.Summary), " "))
+				}
+				return strings.TrimRight(b.String(), "\n")
+			}
+		}
+	}
 	var v struct {
 		ReviewSessionID string `json:"review_session_id"`
 		DurationMs      int64  `json:"duration_ms"`

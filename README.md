@@ -43,7 +43,7 @@ Apple Silicon 用户可以下载 macOS ZIP，解压后把 `ccdp.app` 拖入「�
 ## 在项目中使用
 
 - **控制权限**　默认的 `auto` 模式在已授权范围内直接执行。需要逐次确认文件修改和命令时，用 `ccdp --mode manual` 启动。[权限与沙箱](docs/usage.md#权限与沙箱)
-- **接入项目约定和工具**　把构建命令、测试方法和代码约定写进 `AGENTS.md`。重复使用的流程可以写成 Skill，外部工具通过 MCP 接入，工具执行前后的检查可以交给 Hooks。[扩展](docs/usage.md#扩展)
+- **接入项目约定和工具**　把构建命令、测试方法和代码约定写进 `AGENTS.md` 或按路径生效的 `.ccdp/rules/*.md`。重复使用的流程可以写成 Skill，外部工具通过 MCP 接入，工具执行前后的检查可以交给 Hooks。[扩展](docs/usage.md#扩展)
 - **在脚本中调用**　运行 `ccdp -p "检查当前改动" --output-format json` 获取 JSON 结果。需要交互审批的操作会被拒绝。[脚本运行](docs/usage.md#脚本运行)
 
 ## 开发

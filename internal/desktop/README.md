@@ -74,13 +74,15 @@ sessions, streamed Markdown with highlighted code, paginated conversation
 history, bounded tool previews, model/permission changes, stopping, approvals,
 questions and child conversation navigation. Light/dark appearance follows the
 system. The Settings page edits providers, credentials, model limits, default
-models and permissions in the same configuration file as the CLI. Saving updates
+models, permissions and durable memory toggles in the same configuration file as the CLI. Saving updates
 drafts and refreshes open root sessions at the next request boundary. An open
 chat keeps its selected model while it remains available.
 
 The project menu stores display names, pins, and collapsed groups in
-`~/.ccdp/desktop-projects.json`. Project instructions are edited in their
-workspace files. The left navigation rail opens chats, customization and
+`~/.ccdp/desktop-projects.json`. Project instructions (`AGENTS.md`,
+`.ccdp/AGENTS.md`) and path-scoped rules (`.ccdp/rules/*.md`) are edited in their
+workspace files, and the project's Memory tab inspects, edits, forgets and triggers
+consolidation on project/user memories. The left navigation rail opens chats, customization and
 settings. The Plugins page lists installed plugin bundles and configured MCP servers, including Exa before a session connects. The dedicated MCP page, also linked from Settings, adds personal connections and edits or removes a registration in its owning configuration file. New sessions use the updated server list. The Skills page imports individual skills into personal or project scope. The project's Extensions tab lists configuration sources and the MCP
 tools published by a connected session in that project.
 

@@ -67,14 +67,7 @@ func readEntry(root *os.Root, id string) (Entry, error) {
 	}
 	e.Body = strings.TrimSpace(body)
 	if e.ExcludedSources == nil {
-		// Older files did not distinguish ordinary saves from corrections.
-		// Preserve their conservative exclusion when an entry was modified.
-		if !e.CreatedAt.IsZero() && e.UpdatedAt.After(e.CreatedAt) {
-			excludeSources(&e)
-		}
-		if e.ExcludedSources == nil {
-			e.ExcludedSources = []Source{}
-		}
+		e.ExcludedSources = []Source{}
 	}
 	if e.Deleted {
 		return e, nil
@@ -171,6 +164,9 @@ func normalize(e *Entry) error {
 	}
 	if e.Body == "" || !utf8.ValidString(e.Body+e.Title) || len(e.Title) > 320 {
 		return errors.New("memory requires nonempty UTF-8 content and a title up to 320 bytes")
+	}
+	if containsSecret(e.Title + "\n" + e.Body) {
+		return ErrSecret
 	}
 	if e.Title == "" {
 		e.Title = inferredTitle(e.Body)
@@ -362,13 +358,56 @@ func (s *Store) mutate(ctx context.Context, fn func(*os.Root) (Entry, error)) (E
 	return entry, nil
 }
 
-func renderIndex(entries []Entry) string {
+func kindPriority(kind string) int {
+	switch kind {
+	case "user", "feedback":
+		return 3
+	case "reference":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func sortEntriesForIndex(entries []Entry, usage map[string]UsageStat) []Entry {
+	ranked := slices.Clone(entries)
+	sort.Slice(ranked, func(i, j int) bool {
+		a, b := ranked[i], ranked[j]
+		pa, pb := kindPriority(a.Kind), kindPriority(b.Kind)
+		if pa != pb {
+			return pa > pb
+		}
+		ra, rb := usage[a.ID].ReadCount, usage[b.ID].ReadCount
+		// Recency dominates, with a read-frequency boost (+7 days per read, capped at 90 days)
+		// so frequently opened notes stay visible without penalizing short self-contained rules.
+		boost := func(count int) time.Duration {
+			days := min(count*7, 90)
+			return time.Duration(days) * 24 * time.Hour
+		}
+		ta, tb := a.UpdatedAt.Add(boost(ra)), b.UpdatedAt.Add(boost(rb))
+		if !ta.Equal(tb) {
+			return ta.After(tb)
+		}
+		if ra != rb {
+			return ra > rb
+		}
+		return a.ID < b.ID
+	})
+	return ranked
+}
+
+func renderIndex(entries []Entry, usage map[string]UsageStat) string {
+	ranked := sortEntriesForIndex(entries, usage)
 	var out strings.Builder
 	out.WriteString("# Memory\n\n")
-	for i, e := range entries {
-		line := fmt.Sprintf("- %s (id: `%s`, %s): %s\n", brief(e.Title, 60), e.ID, e.Kind, e.Summary)
+	for i, e := range ranked {
+		date := ""
+		if !e.UpdatedAt.IsZero() {
+			date = ", " + e.UpdatedAt.UTC().Format("2006-01-02")
+		}
+		line := fmt.Sprintf("- %s (id: `%s`, %s%s): %s\n", brief(e.Title, 60), e.ID, e.Kind, date, e.Summary)
 		if out.Len()+len(line)+100 > MaxIndexBytes {
-			fmt.Fprintf(&out, "%d more notes; use ReadProjectMemory to search or list them.\n", len(entries)-i)
+			fmt.Fprintf(&out, "%d more notes; use ReadProjectMemory to search or list them.\n", len(ranked)-i)
 			break
 		}
 		out.WriteString(line)
@@ -381,78 +420,23 @@ func refreshIndex(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	return write(root, "MEMORY.md", []byte(renderIndex(entries)))
+	return write(root, "MEMORY.md", []byte(renderIndex(entries, readUsageMap(root))))
 }
 
 func (s *Store) Index() (string, error) {
-	entries, err := s.List()
+	root, err := s.openRoot(false)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	entries, err := list(root, false)
 	if err != nil || len(entries) == 0 {
 		return "", err
 	}
-	return renderIndex(entries), nil
-}
-
-// Tidy merges exact duplicates and rebuilds the derived index. Semantic merges
-// remain deliberate model edits with original-text checks, never blind rewrites.
-func (s *Store) Tidy(ctx context.Context) (int, error) {
-	if s.readOnly {
-		return 0, ErrReadOnly
-	}
-	root, err := s.openRoot(true)
-	if err != nil {
-		return 0, err
-	}
-	defer root.Close()
-	lock, err := acquire(ctx, root)
-	if err != nil {
-		return 0, err
-	}
-	defer lock.Close()
-	entries, err := list(root, false)
-	if err != nil {
-		return 0, err
-	}
-	seen := map[string]Entry{}
-	count := 0
-	for _, e := range entries {
-		if err := ctx.Err(); err != nil {
-			return count, err
-		}
-		key := e.Kind + "\n" + e.Body
-		prior, duplicate := seen[key]
-		if !duplicate {
-			seen[key] = e
-			continue
-		}
-		for _, src := range e.Sources {
-			if !slices.Contains(prior.Sources, src) {
-				prior.Sources = append(prior.Sources, src)
-			}
-		}
-		for _, src := range e.ExcludedSources {
-			if !slices.Contains(prior.ExcludedSources, src) {
-				prior.ExcludedSources = append(prior.ExcludedSources, src)
-			}
-		}
-		raw, _ := encodeEntry(prior)
-		if len(raw) > MaxEntryBytes {
-			continue
-		}
-		if err := write(root, prior.ID+".md", raw); err != nil {
-			return count, err
-		}
-		e.Deleted, e.Title, e.Body, e.Summary = true, "", "", ""
-		// Evidence was transferred to the surviving note. Deduplication is not
-		// a forget request and must not exclude the entire source conversation.
-		e.Sources = nil
-		raw, _ = encodeEntry(e)
-		if err := write(root, e.ID+".md", raw); err != nil {
-			return count, err
-		}
-		seen[key] = prior
-		count++
-	}
-	return count, refreshIndex(root)
+	return renderIndex(entries, readUsageMap(root)), nil
 }
 
 func newNoteID() (string, error) {

@@ -15,6 +15,7 @@ type projectTab int
 const (
 	projectDetailsTab projectTab = iota
 	projectInstructionsTab
+	projectMemoryTab
 	projectExtensionsTab
 )
 
@@ -24,6 +25,8 @@ type projectPage struct {
 	tab                      projectTab
 	instructions             []projectInstruction
 	fileIndex                int
+	rules                    *projectRulesState
+	memory                   *projectMemoryState
 	extensions               *projectExtensions
 	loading                  bool
 	matchingWorkspaces       map[string]bool
@@ -98,6 +101,13 @@ func (a *app) selectProjectTab(p *projectPage, tab projectTab) {
 				p.instructions = append(p.instructions, readProjectInstruction(p.path, name))
 			}
 		}
+		if p.rules == nil {
+			p.rules = loadProjectRules(p.path)
+		}
+	case projectMemoryTab:
+		if p.memory == nil {
+			p.memory = a.loadProjectMemoryState(p.path, 0)
+		}
 	case projectExtensionsTab:
 		if p.extensions == nil && !p.loading {
 			a.refreshProjectExtensions(p)
@@ -129,6 +139,9 @@ func (p *projectPage) dirty() bool {
 			return true
 		}
 	}
+	if p.rules.dirty() || p.memory.dirty() {
+		return true
+	}
 	return false
 }
 
@@ -146,7 +159,7 @@ func (a *app) projectView(c *ui.Context) {
 		ui.Column(c).Fill().Background(side).Children(func() {
 			ui.Column(c).Padding(10, 14).Gap(6).Children(func() {
 				ui.Text(c, a.projectTitle(p.path)).SingleLine().Tooltip(p.path).FontSize(22).FontWeight(650).Margin(16, 8, 10, 8)
-				for tab, item := range []struct{ icon, title string }{{"folder", "项目信息"}, {"code", "项目指令"}, {"provider", "扩展"}} {
+				for tab, item := range []struct{ icon, title string }{{"folder", "项目信息"}, {"code", "项目指令"}, {"cache", "记忆"}, {"provider", "扩展"}} {
 					row := quietButton(c, item.icon, item.title)
 					if p.tab == projectTab(tab) {
 						row.Background(t.Border)
@@ -168,12 +181,14 @@ func (a *app) projectView(c *ui.Context) {
 					})
 				case projectInstructionsTab:
 					a.projectInstructionsView(c, p, card)
+				case projectMemoryTab:
+					a.projectMemoryView(c, p, card)
 				case projectExtensionsTab:
 					catalog, title := a.projectCatalog(p)
 					projectExtensionsView(c, card, p.extensions, catalog, title, func() { a.refreshProjectExtensions(p) })
 				}
 			})
-			if p.tab != projectExtensionsTab {
+			if p.tab == projectDetailsTab || p.tab == projectInstructionsTab {
 				a.projectFooter(c, p, pad)
 			}
 		})
@@ -231,6 +246,7 @@ func (a *app) projectInstructionsView(c *ui.Context, p *projectPage, card ui.Col
 			}
 		})
 	})
+	a.projectRulesCard(c, p, card)
 }
 
 func (a *app) projectFooter(c *ui.Context, p *projectPage, pad float32) {

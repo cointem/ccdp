@@ -169,6 +169,7 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 		if receipt.OperationID == "" {
 			delete(m.operationReports, receipt.CommandID)
 		}
+		m.clearRewindPending(receipt.CommandID)
 		// A rejected receipt is terminal for this submission attempt. Keep the
 		// draft in the explicit retry slot, but do not leave it in the
 		// in-flight map: resume and session switching must be available after a
@@ -219,6 +220,7 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 	if knownOperation {
 		m.updateOperation(receipt.CommandID, OperationApplied, receipt)
 	}
+	m.applyRewindDraftIfMatching(receipt.CommandID, true)
 	m.consumeSubmission(receipt.CommandID)
 	if m.inputRetry != nil && receipt.CommandID == m.inputRetry.command.ID {
 		m.inputRetry = nil
@@ -297,6 +299,7 @@ func (m *Model) applyCommandError(msg commandErrorMsg) {
 		}
 	}
 	delete(m.operationReports, msg.commandID)
+	m.clearRewindPending(msg.commandID)
 	if m.question != nil && m.question.pending == msg.commandID {
 		m.question.pending = ""
 	}

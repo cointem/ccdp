@@ -247,7 +247,7 @@ func (a *Agent) applyTrustProjectCommand(cmd protocol.Command) protocol.Receipt 
 
 // Runtime sections are immutable history entries. Only a changed section is
 // appended, preserving the complete previous request as a cacheable prefix.
-func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
+func (step *stepRuntime) loadRuntimeContext(memory, rules string, blocked bool) {
 	previous := make(map[string]messages.Message)
 	for i := len(step.history) - 1; i >= 0; i-- {
 		m := step.history[i]
@@ -281,6 +281,7 @@ func (step *stepRuntime) loadRuntimeContext(memory string, blocked bool) {
 		access += "\nProject execution is unavailable pending environment cleanup. Conversation, saved outputs, diagnostics and process cleanup remain available. Do not retry project operations or request broader access."
 	}
 	add("access", "", access)
+	add("rules", "", rules)
 	add("memory", "", memory)
 	add("todo", "", step.todoPrompt)
 	add("goal", "", step.goalPrompt)

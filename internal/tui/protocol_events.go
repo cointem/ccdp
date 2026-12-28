@@ -74,6 +74,24 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 		// Missing projections never create a second, id-less transcript.
 		return
 	case protocol.EventToolResult:
+		if ev.Tool != nil {
+			cmdID := protocol.CommandID(ev.Tool.ID.String())
+			isErr := ev.Tool.Status == "error" || ev.Tool.Status == "denied"
+			if ev.Tool.Name == "query:rewind" && !isErr {
+				var report protocol.RewindReport
+				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+					delete(m.operationReports, cmdID)
+					m.openRewindPicker(report)
+					return
+				}
+			}
+			if m.handleRewindPrepareResult(cmdID, isErr, ev.Tool.Output) {
+				return
+			}
+			if ev.Tool.Name == "restore" {
+				m.applyRewindDraftIfMatching(cmdID, !isErr)
+			}
+		}
 		operationReport := false
 		if ev.Tool != nil {
 			_, operationReport = m.operationReports[protocol.CommandID(ev.Tool.ID.String())]
@@ -238,6 +256,7 @@ func (m *Model) applySnapshot(snapshot protocol.SessionView) {
 		m.operationReports = nil
 		m.receiptKeys = nil
 		m.receiptOrder = nil
+		m.rewind = nil
 	}
 	if snapshot.Busy {
 		if !snapshot.WorkStartedAt.IsZero() {

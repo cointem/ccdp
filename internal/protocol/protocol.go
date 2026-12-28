@@ -477,7 +477,7 @@ func (c Command) Normalize() (Command, error) {
 		query := *c.Query
 		c.Query = &query
 		switch query.Kind {
-		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryHooks, QuerySkills, QueryGoal:
+		case QueryConfig, QueryDoctor, QueryPermissions, QueryMemory, QueryMCP, QueryHooks, QuerySkills, QueryGoal, QueryRewind:
 		default:
 			return Command{}, fmt.Errorf("protocol: unknown query kind %q", query.Kind)
 		}
@@ -500,7 +500,7 @@ func (c Command) Normalize() (Command, error) {
 			return Command{}, fmt.Errorf("protocol: invalid memory scope")
 		}
 		switch memory.Action {
-		case "enable", "disable", "readonly", "history-on", "history-off", "tidy":
+		case "enable", "disable", "readonly", "history-on", "history-off", "consolidate", "consolidate-auto":
 		case "extract", "extract-auto":
 			if err := validateCommandText("session id", memory.ID, 128, false); err != nil {
 				return Command{}, err

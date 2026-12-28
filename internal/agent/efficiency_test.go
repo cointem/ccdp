@@ -112,7 +112,7 @@ func BenchmarkAcceptanceCatalogRefresh(b *testing.B) {
 func BenchmarkRuntimeContext(b *testing.B) {
 	cfg := config.Default()
 	initial := stepRuntime{cfg: cfg}
-	initial.loadRuntimeContext("", false)
+	initial.loadRuntimeContext("", "", false)
 	for _, tc := range []struct {
 		name    string
 		history []messages.Message
@@ -124,7 +124,7 @@ func BenchmarkRuntimeContext(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				step := stepRuntime{cfg: cfg, history: tc.history}
-				step.loadRuntimeContext("", false)
+				step.loadRuntimeContext("", "", false)
 			}
 		})
 	}

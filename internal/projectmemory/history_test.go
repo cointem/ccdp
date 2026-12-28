@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func applyHistoryForTest(t *testing.T, s *Store, session string, notes ...HistoryNote) (int, error) {
@@ -139,63 +138,79 @@ func TestHistoryRepeatedTargetDoesNotPartiallyUpdate(t *testing.T) {
 	}
 }
 
-func TestHistoryKeepsLegacyCorrectionsAndReusedIDExcluded(t *testing.T) {
+func TestHistoryKeepsReusedIDExcluded(t *testing.T) {
 	s := testStore(t, false)
 	ctx := context.Background()
-	e, err := s.Update(ctx, Entry{ID: "tool", Body: "Use bun.", SourceSession: "s", SourceTurn: "turn-1"}, "")
+	e, err := s.Update(ctx, Entry{ID: "tool", Body: "Use pnpm.", SourceSession: "s", SourceTurn: "turn-1"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.UpdatedAt = e.CreatedAt.Add(time.Hour)
-	raw, _ := encodeEntry(e)
-	// An older corrected file has no excluded_sources field.
-	raw = []byte(strings.Replace(string(raw), `  "excluded_sources": [],`+"\n", "", 1))
-	if err := os.WriteFile(filepath.Join(s.dir, e.ID+".md"), raw, 0600); err != nil {
+	if _, err := s.Edit(ctx, e.ID, "pnpm", "bun", Entry{SourceSession: "s", SourceTurn: "turn-2"}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := s.HistorySnapshot(ctx)
 	if err != nil || !HistoryExcluded(snapshot, "s", "turn-1") {
-		t.Fatalf("legacy correction lost: %+v %v", snapshot, err)
+		t.Fatalf("correction exclusion lost: %+v %v", snapshot, err)
 	}
 	if err := s.Delete(ctx, e.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Update(ctx, Entry{ID: "tool", Body: "Use local Redis.", SourceSession: "s", SourceTurn: "turn-2"}, ""); err != nil {
+	if _, err := s.Update(ctx, Entry{ID: "tool", Body: "Use local Redis.", SourceSession: "s", SourceTurn: "turn-3"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _ = s.HistorySnapshot(ctx)
-	if !HistoryExcluded(snapshot, "s", "turn-1") || HistoryExcluded(snapshot, "s", "turn-2") {
+	if !HistoryExcluded(snapshot, "s", "turn-1") || !HistoryExcluded(snapshot, "s", "turn-2") || HistoryExcluded(snapshot, "s", "turn-3") {
 		t.Fatalf("reused ID exclusions: %+v", snapshot)
 	}
 }
 
-func TestHistoryTidyDoesNotTreatDuplicatesAsForgotten(t *testing.T) {
+func TestConsolidationMergePreservesProvenanceAndRetireExcludes(t *testing.T) {
 	s := testStore(t, false)
 	ctx := context.Background()
-	e, err := s.Update(ctx, Entry{ID: "first", Body: "Use pnpm.", SourceSession: "s", SourceTurn: "turn-1"}, "")
+	if _, err := s.Update(ctx, Entry{ID: "first", Kind: "feedback", Body: "Use pnpm.", SourceSession: "s", SourceTurn: "turn-1"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(ctx, Entry{ID: "second", Kind: "feedback", Body: "Prefer pnpm over npm.", SourceSession: "s", SourceTurn: "turn-2"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(ctx, Entry{ID: "stale", Kind: "project", Body: "Freeze merges until Thursday.", SourceSession: "s", SourceTurn: "turn-3"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.HistorySnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.ID = "second"
-	e.SourceTurn = "turn-2"
-	e.Sources = []Source{{Session: "s", Turn: "turn-2"}}
-	raw, _ := encodeEntry(e)
-	if err := os.WriteFile(filepath.Join(s.dir, "second.md"), raw, 0600); err != nil {
-		t.Fatal(err)
+	stats, err := s.ApplyConsolidation(ctx, snapshot, ConsolidationPlan{
+		Merges: []ConsolidationMerge{{
+			TargetID:  "first",
+			SourceIDs: []string{"second"},
+			Title:     "Package manager",
+			Kind:      "feedback",
+			Body:      "Use pnpm instead of npm.",
+		}},
+		Retires: []ConsolidationRetire{{
+			ID:     "stale",
+			Reason: "expired freeze window",
+		}},
+	})
+	if err != nil || stats.Merged != 1 || stats.Retired != 1 {
+		t.Fatalf("consolidate=%+v %v", stats, err)
 	}
-	if n, err := s.Tidy(ctx); err != nil || n != 1 {
-		t.Fatalf("tidy=%d %v", n, err)
-	}
-	snapshot, _ := s.HistorySnapshot(ctx)
+	snapshot, _ = s.HistorySnapshot(ctx)
+	// Merged sources remain eligible until the surviving note is forgotten.
 	if HistoryExcluded(snapshot, "s", "turn-1") || HistoryExcluded(snapshot, "s", "turn-2") {
-		t.Fatal("dedup excluded unrelated facts")
+		t.Fatal("merge excluded surviving provenance")
+	}
+	// Retired note is a tombstone whose evidence must never be resurrected.
+	if !HistoryExcluded(snapshot, "s", "turn-3") {
+		t.Fatal("retired note did not exclude its source")
 	}
 	if err := s.Delete(ctx, "first"); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _ = s.HistorySnapshot(ctx)
 	if !HistoryExcluded(snapshot, "s", "turn-1") || !HistoryExcluded(snapshot, "s", "turn-2") {
-		t.Fatal("forget failed to exclude merged evidence")
+		t.Fatal("forgetting merged target failed to exclude merged evidence")
 	}
 }
 

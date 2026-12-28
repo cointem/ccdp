@@ -26,6 +26,7 @@ import (
 // older convenience methods that re-reads live state after that boundary.
 type queryRuntimeSnapshot struct {
 	view          protocol.SessionView
+	history       []messages.Message
 	cfg           config.Config
 	sandboxReady  bool
 	sandboxDetail string
@@ -77,6 +78,14 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 		text = string(data)
 	case protocol.QuerySkills:
 		text = formatQuerySkills(snapshot.skills)
+	case protocol.QueryRewind:
+		var report protocol.RewindReport
+		report, err = a.buildRewindReport(snapshot)
+		if err == nil {
+			var data []byte
+			data, err = json.Marshal(report)
+			text = string(data)
+		}
 	default:
 		return protocol.QueryReport{}, fmt.Errorf("unknown query kind %q", kind)
 	}
@@ -113,6 +122,7 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 	default:
 	}
 	view := a.snapshotLocked()
+	history := messages.Clone(a.historyLocked())
 	cfg := cloneConfig(a.services.cfg)
 	var sandboxReady bool
 	var sandboxDetail string
@@ -150,7 +160,7 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 	if a.services.perms != nil {
 		permissionSnapshot = a.services.perms.Snapshot()
 	}
-	return &queryRuntimeSnapshot{view: view, cfg: cfg, sandboxReady: sandboxReady,
+	return &queryRuntimeSnapshot{view: view, history: history, cfg: cfg, sandboxReady: sandboxReady,
 		sandboxDetail: sandboxDetail, sandboxRev: sandboxRevision,
 		sandboxLimits: limits, providers: a.services.models.Names(), mcpNames: append([]string(nil), mcpNames...),
 		mcpTools: mcpTools, hooks: loadedHooks, skills: loadedSkills, permissions: permissionSnapshot}

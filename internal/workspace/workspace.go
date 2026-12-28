@@ -334,6 +334,13 @@ func LoadInstructionsBoundedChecked(root string, maxBytes int, authorize func(st
 		sb.WriteString(piece)
 		used += len(piece)
 	}
+	unconditionalRules, _, err := loadRulesBoundedChecked(abs, maxBytes-used, authorize)
+	if err != nil {
+		return strings.TrimSpace(sb.String()), err
+	}
+	if unconditionalRules != "" {
+		sb.WriteString(unconditionalRules)
+	}
 	return strings.TrimSpace(sb.String()), nil
 }
 

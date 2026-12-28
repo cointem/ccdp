@@ -378,7 +378,7 @@ func Default() Catalog {
 			},
 		},
 		{
-			Name: "rewind", Help: "管理检查点或回退对话历史", ArgHint: "[list|create|prepare|apply|recover|<n>]", RejectWhenBusy: true,
+			Name: "rewind", Help: "交互式回退对话/代码，或管理检查点", ArgHint: "[list|create|prepare|apply|recover|<n>]", RejectWhenBusy: true,
 			Subcommands: []Subcommand{
 				{Name: "list", Help: "列出当前会话的恢复点"},
 				{Name: "create", ArgHint: "[说明]", Help: "手动创建完整工作区检查点"},
@@ -415,7 +415,7 @@ func Default() Catalog {
 		{Name: "clear", Help: "清空当前对话历史", RejectWhenBusy: true},
 		{
 			Name: "memory", Help: "管理长期自动记忆", Transcript: true,
-			TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "tidy", "history", "extract"},
+			TransientSubcommands: []string{"on", "readonly", "off", "save", "edit", "delete", "consolidate", "history", "extract"},
 			Subcommands: []Subcommand{
 				{Name: "on", Help: "开启自动读写记忆"},
 				{Name: "readonly", Help: "设为只读记忆模式"},
@@ -425,8 +425,8 @@ func Default() Catalog {
 				{Name: "save", ArgHint: "[--user] <内容>", Help: "手动保存一条记忆", NeedsArgs: true},
 				{Name: "edit", ArgHint: "<id> <原文> | <新文>", Help: "编辑指定记忆片段", NeedsArgs: true},
 				{Name: "delete", ArgHint: "<id>", Help: "删除指定记忆", NeedsArgs: true},
-				{Name: "tidy", Help: "合并重复的项目记忆并刷新索引"},
-				{Name: "history", ArgHint: "<on|off>", Help: "开关后台历史自动提取", NeedsArgs: true},
+				{Name: "consolidate", ArgHint: "[--dry-run]", Help: "语义合并、整理并清理过时的项目记忆"},
+				{Name: "history", ArgHint: "<on|off>", Help: "开关后台历史提取与自动整理", NeedsArgs: true},
 				{Name: "extract", ArgHint: "[session-id]", Help: "手动触发一批历史记忆提取"},
 			},
 		},

@@ -3,6 +3,7 @@ package protocol
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // CommandExternal is the narrow external-command contract used by the
@@ -160,6 +161,7 @@ const (
 	QueryHooks       QueryKind = "hooks"
 	QuerySkills      QueryKind = "skills"
 	QueryGoal        QueryKind = "goal"
+	QueryRewind      QueryKind = "rewind"
 )
 
 type QueryCommand struct {
@@ -196,6 +198,30 @@ type HookSpecView struct {
 	Source  string `json:"source,omitempty"`
 }
 
+// RewindReport is the structured JSON payload returned by QueryRewind so UIs
+// can render an interactive rewind browser combining conversation turns,
+// file mutations, and recovery checkpoints.
+type RewindReport struct {
+	Entries []RewindEntry `json:"entries"`
+}
+
+// RewindEntry describes one selectable point on the session rewind timeline.
+type RewindEntry struct {
+	ID             string    `json:"id"`
+	Kind           string    `json:"kind"` // "turn" or "checkpoint"
+	TurnNumber     int       `json:"turn_number,omitempty"`
+	MessageIndex   int       `json:"message_index"`
+	Prompt         string    `json:"prompt"`
+	AssistantHint  string    `json:"assistant_hint,omitempty"`
+	CreatedAt      time.Time `json:"created_at,omitempty"`
+	TurnID         string    `json:"turn_id,omitempty"`
+	CheckpointID   string    `json:"checkpoint_id,omitempty"`
+	HasSnapshot    bool      `json:"has_snapshot,omitempty"`
+	TurnFiles      []string  `json:"turn_files,omitempty"`
+	RestoreFiles   []string  `json:"restore_files,omitempty"`
+	TurnsDiscarded int       `json:"turns_discarded,omitempty"`
+}
+
 type TrustProjectCommand struct {
 	Revoke bool `json:"revoke,omitempty"`
 }
@@ -214,6 +240,7 @@ type ProjectMemoryCommand struct {
 	Query   string `json:"query,omitempty"`
 	OldText string `json:"old_text,omitempty"`
 	NewText string `json:"new_text,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
 }
 
 const (

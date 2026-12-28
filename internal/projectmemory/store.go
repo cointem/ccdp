@@ -23,12 +23,13 @@ const (
 	MaxEntries    = 64
 	MaxEntryBytes = 8 << 10
 	MaxTotalBytes = 256 << 10
-	MaxIndexBytes = 4 << 10
+	MaxIndexBytes = 8 << 10
 )
 
 var (
 	ErrConflict = errors.New("memory changed; read the current text before editing")
 	ErrReadOnly = errors.New("project memory is read-only in this session")
+	ErrSecret   = errors.New("memory cannot store credentials, tokens, or private keys")
 	validID     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 

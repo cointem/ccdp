@@ -133,6 +133,16 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("extract: %#v", p)
 			}
 		}},
+		{line: "/memory consolidate", check: func(t *testing.T, command protocol.Command) {
+			if p := command.ProjectMemory; p == nil || p.Action != "consolidate" || p.DryRun {
+				t.Fatalf("consolidate: %#v", p)
+			}
+		}},
+		{line: "/memory consolidate --dry-run", check: func(t *testing.T, command protocol.Command) {
+			if p := command.ProjectMemory; p == nil || p.Action != "consolidate" || !p.DryRun {
+				t.Fatalf("consolidate dry-run: %#v", p)
+			}
+		}},
 		{line: "/reload", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandReloadSettings || command.Reload == nil {
 				t.Fatalf("reload command = %#v", command)

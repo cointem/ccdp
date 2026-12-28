@@ -137,18 +137,25 @@ type Model struct {
 	reader        *readerState
 	readerSeq     uint64
 	readerRequest uint64
+
+	rewind      *rewindUIState
+	hooksEvents []protocol.HookEventView
 }
 
 type selectorActionKind string
 
 const (
-	selectorEffort    selectorActionKind = "effort"
-	selectorVerbosity selectorActionKind = "verbosity"
-	selectorModel     selectorActionKind = "model"
-	selectorMode      selectorActionKind = "mode"
-	selectorResume    selectorActionKind = "resume"
-	selectorAgent     selectorActionKind = "agent"
-	selectorHooks     selectorActionKind = "hooks"
+	selectorEffort       selectorActionKind = "effort"
+	selectorVerbosity    selectorActionKind = "verbosity"
+	selectorModel        selectorActionKind = "model"
+	selectorMode         selectorActionKind = "mode"
+	selectorResume       selectorActionKind = "resume"
+	selectorAgent        selectorActionKind = "agent"
+	selectorHooks        selectorActionKind = "hooks"
+	selectorHooksDetail  selectorActionKind = "hooks_detail"
+	selectorRewind       selectorActionKind = "rewind"
+	selectorRewindAction selectorActionKind = "rewind_action"
+	selectorRewindApply  selectorActionKind = "rewind_apply"
 )
 
 type selectorAction struct {
