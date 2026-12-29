@@ -69,7 +69,13 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 	case protocol.QueryPermissions:
 		text = formatQueryPermissions(snapshot)
 	case protocol.QueryMemory:
-		text, err = a.projectMemoryReport(snapshot.cfg)
+		var report protocol.MemoryReport
+		report, err = a.buildMemoryReport(snapshot.cfg)
+		if err == nil {
+			var data []byte
+			data, err = json.Marshal(report)
+			text = string(data)
+		}
 	case protocol.QueryMCP:
 		text = formatQueryMap(snapshot.mcpTools)
 	case protocol.QueryHooks:

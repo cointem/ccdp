@@ -407,7 +407,7 @@ func renderIndex(entries []Entry, usage map[string]UsageStat) string {
 		}
 		line := fmt.Sprintf("- %s (id: `%s`, %s%s): %s\n", brief(e.Title, 60), e.ID, e.Kind, date, e.Summary)
 		if out.Len()+len(line)+100 > MaxIndexBytes {
-			fmt.Fprintf(&out, "%d more notes; use ReadProjectMemory to search or list them.\n", len(ranked)-i)
+			fmt.Fprintf(&out, "%d more notes; use ReadMemory to search or list them.\n", len(ranked)-i)
 			break
 		}
 		out.WriteString(line)

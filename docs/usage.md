@@ -129,7 +129,7 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
   "permission_mode": "auto",
   "max_parallel_tools": 4,
   "max_concurrent_agents": 4,
-  "enable_project_memory": false,
+  "enable_project_memory": true,
   "memory_read_only": false,
   "memory_history": false,
   "bash_timeout_seconds": 120,
@@ -199,17 +199,17 @@ Exa 额度用尽或限流时，工具会返回相应错误。已有来源网址�
 
 ## 记忆
 
-记忆默认关闭，可用 `/memory on` 开启。开启后用于保存长期偏好、用户纠正、经过确认的有效做法、项目决策与外部参考，可以直接说“记住……”“把……改成……”“忘记……”。任务进度、猜测、可从代码或 git 直接推导的事实以及密钥均不会写入长期记忆（写入层会直接拦截常见密钥与凭据）；可复用的多步流程建议沉淀到 `.ccdp/skills/<name>/SKILL.md`。
+记忆默认开启（无已保存记忆时不建目录、不产生后台调用），用于保存长期偏好、用户纠正、经过确认的有效做法、项目决策与外部参考，可以直接说“记住……”“把……改成……”“忘记……”。任务进度、猜测、可从代码或 git 直接推导的事实以及密钥均不会写入长期记忆（写入层会直接拦截常见密钥与凭据）；可复用的多步流程建议沉淀到 `.ccdp/skills/<name>/SKILL.md`。
 
 默认写入项目范围，明确通用于所有项目的偏好才写用户范围。同一 Git 仓库的 worktree 共享项目记忆；子 Agent 通过父任务获得相关记忆，由父 Agent 检查后保存新经验。记忆索引按类别优先级、更新时间和读取热度排序（单范围索引上限 8 KiB），并在推荐前要求对照当前代码核实。
 
-- `/memory` 查看状态、目录、读取次数和记忆列表；`/memory read <id>` 查看正文与来源。
+- `/memory` 打开交互式记忆管理面板：方向键选择条目，按 `Enter` 查看完整正文或删除（无需手输 ID），在列表中可直接按 `d` / `Backspace` 快捷删除，底部还可一键预览/执行语义整理或切换模式；`/memory read <id>` 仍可直接按 ID 查看。
 - `/memory search <关键词>` 搜索项目记忆；模型也可指定用户范围搜索。
 - `/memory save <内容>` 手动保存；`/memory save --user <内容>` 保存通用偏好。不需要标题、摘要或版本号。
 - `/memory edit <id> <原文> | <新文>` 修改唯一匹配的片段；`/memory delete <id>` 忘记一条记忆。用户范围使用 `user:<id>`。
 - `/memory consolidate [--dry-run]` 对项目记忆执行受双 Scope 快照保护的语义合并、相对日期绝对化与过时临时状态清理；加 `--dry-run` 仅预览变更不落盘。
-- `/memory on` 自动读写，`/memory readonly` 只读取，`/memory off` 不读取或生成。设置随会话保存，也可通过 `enable_project_memory`、`memory_read_only` 配置默认值。`--no-session-persistence` 下只读。
-- `/memory history on` 开启当前会话的可选后台历史提取与自动语义整理，`off` 关闭；配置项为 `memory_history`，默认关闭。开启后后台在空闲至少一分钟时检查（间隔至少五分钟）：分批提取已完成且未由主 Agent 直接写入记忆的回合，并在满足周期/会话数或条目阈值门控时触发自动整理；不阻塞正常聊天，且前台修改始终优先。
+- `/memory on` 自动读写，`/memory readonly` 只读取，`/memory off` 不读取或生成。切换后会同时作用于当前会话并持久化到 `~/.ccdp/config.json`，下次启动依然生效；也可直接修改配置项 `enable_project_memory`、`memory_read_only`。`--no-session-persistence` 下只读且不修改配置文件。
+- `/memory history on` 开启可选后台历史提取与自动语义整理，`off` 关闭；会同步持久化到 `~/.ccdp/config.json` 的 `memory_history`（默认关闭）。开启后后台在空闲至少一分钟时检查（间隔至少五分钟）：分批提取已完成且未由主 Agent 直接写入记忆的回合，并在满足周期/会话数或条目阈值门控时触发自动整理；不阻塞正常聊天，且前台修改始终优先。
 - `/memory extract [session-id]` 手动触发一批历史提取，省略 ID 时使用当前会话。只接收同一项目的根会话，跳过关闭记忆、只读、未完成、撤回和过大的回合；自动提取还跳过当时未开启历史提取或主 Agent 已直接写过记忆的回合。
 
 正文是 Markdown 文件，可通过 `/memory` 查看实际目录。默认根目录为 `~/.ccdp/projects`，可以用 `project_memory_dir` 调整。每个范围最多 64 条有效记忆、每条 8 KiB、合计 256 KiB；读取统计独立记录于 `.usage.json`，读取失败不会阻止聊天，保存失败会明确报错。

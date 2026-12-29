@@ -178,7 +178,7 @@ type Config struct {
 	// pointer means "not set" (defaults to false; see GuardianEnabled).
 	EnableGuardian *bool `json:"enable_guardian"`
 
-	// EnableProjectMemory enables automatic durable notes (off by default).
+	// EnableProjectMemory enables durable project/user notes (on by default).
 	EnableProjectMemory bool   `json:"enable_project_memory"`
 	ProjectMemoryDir    string `json:"project_memory_dir"`
 	MemoryReadOnly      bool   `json:"memory_read_only"`
@@ -421,6 +421,7 @@ func defaultConfig() Config {
 		BashTimeoutSeconds:      120,
 		MaxParallelTools:        4,
 		MaxConcurrentAgents:     4,
+		EnableProjectMemory:     true,
 		ProjectMemoryDir:        filepath.Join(home, ".ccdp", "projects"),
 		CodeModeEnabled: true,
 		Hooks:           hooks.Config{},
@@ -737,6 +738,45 @@ func (c *Config) SavePermissionRules() error {
 		return err
 	}
 	return atomicfile.WriteFile(path, data, 0o600)
+}
+
+// SaveMemorySettings updates only enable_project_memory, memory_read_only, and
+// memory_history in the user configuration file without materializing resolved
+// defaults or environment values.
+func (c *Config) SaveMemorySettings() error {
+	path := c.sourcePath
+	if path == "" {
+		path = ConfigPath()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw := map[string]json.RawMessage{}
+	if old, readErr := os.ReadFile(path); readErr == nil {
+		if len(strings.TrimSpace(string(old))) > 0 {
+			if err := json.Unmarshal(old, &raw); err != nil {
+				return fmt.Errorf("config: parse %s: %w", path, err)
+			}
+		}
+	} else if !os.IsNotExist(readErr) {
+		return fmt.Errorf("config: read %s: %w", path, readErr)
+	}
+	for key, val := range map[string]bool{
+		"enable_project_memory": c.EnableProjectMemory,
+		"memory_read_only":      c.MemoryReadOnly,
+		"memory_history":        c.MemoryHistory,
+	} {
+		encoded, err := json.Marshal(val)
+		if err != nil {
+			return err
+		}
+		raw[key] = encoded
+	}
+	data, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 // Sandbox builds the fixed macOS Seatbelt policy for the configured workspace.

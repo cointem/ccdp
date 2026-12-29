@@ -21,6 +21,7 @@ import (
 
 func newMemoryProviderAgent(t *testing.T, p llm.Provider, history bool) *Agent {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	cfg := config.Default()
 	cfg.EnableProjectMemory = true
 	cfg.Workspace, cfg.SessionDir, cfg.ProjectMemoryDir = t.TempDir(), t.TempDir(), t.TempDir()
@@ -46,7 +47,7 @@ func TestMemoryAutomaticToolWriteVisibleOnNextRequest(t *testing.T) {
 			return llm.StreamResult{}, fmt.Errorf("automatic memory instructions missing")
 		}
 		if n == 1 {
-			return llm.StreamResult{FinishReason: "tool_calls", ToolCalls: []llm.ToolCall{{ID: "remember", Type: "function", Function: llm.Function{Name: "UpdateProjectMemory", Arguments: `{"action":"save","id":"testing","kind":"feedback","body":"Run integration tests locally before release."}`}}}}, nil
+			return llm.StreamResult{FinishReason: "tool_calls", ToolCalls: []llm.ToolCall{{ID: "remember", Type: "function", Function: llm.Function{Name: "UpdateMemory", Arguments: `{"action":"save","id":"testing","kind":"feedback","body":"Run integration tests locally before release."}`}}}}, nil
 		}
 		if !strings.Contains(text, "Run integration tests locally before release.") {
 			return llm.StreamResult{}, fmt.Errorf("saved memory not visible in next request")

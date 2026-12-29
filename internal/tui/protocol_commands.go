@@ -170,6 +170,11 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 			delete(m.operationReports, receipt.CommandID)
 		}
 		m.clearRewindPending(receipt.CommandID)
+		if receipt.Error != nil {
+			m.clearMemoryDeletePending(receipt.CommandID, receipt.Error.Message)
+		} else {
+			m.clearMemoryDeletePending(receipt.CommandID, "删除记忆被拒绝")
+		}
 		// A rejected receipt is terminal for this submission attempt. Keep the
 		// draft in the explicit retry slot, but do not leave it in the
 		// in-flight map: resume and session switching must be available after a

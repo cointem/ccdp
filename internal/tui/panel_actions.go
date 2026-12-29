@@ -187,6 +187,14 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, restoreMouseCmd()
+	case "d", "backspace", "delete":
+		if m.picker.action.Kind == selectorMemory && m.memory != nil && !m.memory.report.ReadOnly && m.picker.Index >= 0 && m.picker.Index < len(m.picker.Options) {
+			if entry, ok := m.findMemoryEntry(m.picker.Options[m.picker.Index].ID); ok {
+				m.picker = nil
+				m.syncViewportHeight()
+				return m, m.openMemoryDeleteConfirm(entry)
+			}
+		}
 	case "esc":
 		switch m.picker.action.Kind {
 		case selectorHooksDetail:
@@ -195,6 +203,11 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case selectorRewindAction:
 			if m.rewind != nil {
 				m.openRewindPicker(protocol.RewindReport{Entries: m.rewind.entries})
+				return m, nil
+			}
+		case selectorMemoryDetail, selectorMemoryDelete, selectorMemoryMode:
+			if m.memory != nil {
+				m.openMemoryBrowserAt(m.memory.report, m.memory.lastIndex)
 				return m, nil
 			}
 		}

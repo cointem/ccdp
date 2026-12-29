@@ -23,7 +23,8 @@ func TestDesktopSettingsMemoryCheckboxes(t *testing.T) {
 	a.configPath = cfgPath
 	a.openSettings()
 	tt := ui.NewTester(a.view, 1180, 800)
-	for _, label := range []string{"通用", "开启长期记忆（默认按项目隔离）", "后台历史提取与自动语义整理", "保存配置"} {
+	// Memory defaults to enabled when omitted from config.json.
+	for _, label := range []string{"通用", "后台历史提取与自动语义整理", "保存配置"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click %q: %v", label, err)
 		}
@@ -39,8 +40,25 @@ func TestDesktopSettingsMemoryCheckboxes(t *testing.T) {
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved["enable_project_memory"] != true || saved["memory_history"] != true {
+	if saved["memory_history"] != true {
 		t.Fatalf("saved memory flags: %v", saved)
+	}
+	// Turning memory off explicitly writes enable_project_memory: false.
+	for _, label := range []string{"开启长期记忆（默认按项目隔离）", "保存配置"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+	raw, err = os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = nil
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["enable_project_memory"] != false {
+		t.Fatalf("expected enable_project_memory=false, got: %v", saved)
 	}
 }
 

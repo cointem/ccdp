@@ -139,6 +139,7 @@ type Model struct {
 	readerRequest uint64
 
 	rewind      *rewindUIState
+	memory      *memoryUIState
 	hooksEvents []protocol.HookEventView
 }
 
@@ -156,6 +157,10 @@ const (
 	selectorRewind       selectorActionKind = "rewind"
 	selectorRewindAction selectorActionKind = "rewind_action"
 	selectorRewindApply  selectorActionKind = "rewind_apply"
+	selectorMemory       selectorActionKind = "memory"
+	selectorMemoryDetail selectorActionKind = "memory_detail"
+	selectorMemoryDelete selectorActionKind = "memory_delete"
+	selectorMemoryMode   selectorActionKind = "memory_mode"
 )
 
 type selectorAction struct {

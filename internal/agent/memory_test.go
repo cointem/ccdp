@@ -27,6 +27,7 @@ import (
 
 func newMemoryAgent(t *testing.T) *Agent {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	cfg := config.Default()
 	cfg.Workspace = t.TempDir()
 	cfg.SessionDir = t.TempDir()
@@ -44,7 +45,7 @@ func TestProjectMemoryToolsStoreExplicitNotes(t *testing.T) {
 	defer a.Close()
 	ctx := &tools.Context{Context: context.Background()}
 	a.bindProjectMemoryInvocation(ctx, a.configSnapshot(), "turn-1")
-	tool := &updateProjectMemoryTool{}
+	tool := &updateMemoryTool{}
 	args := map[string]any{"action": "save", "id": "tests", "title": "Tests", "summary": "Unit test command", "body": "go test ./internal/..."}
 	result, err := tool.Execute(ctx, args)
 	if err != nil {
@@ -65,7 +66,7 @@ func TestProjectMemoryToolsStoreExplicitNotes(t *testing.T) {
 	if err != nil || !strings.Contains(index, "tests") {
 		t.Fatalf("%q %v", index, err)
 	}
-	read, err := (&readProjectMemoryTool{}).Execute(ctx, map[string]any{"id": "tests"})
+	read, err := (&readMemoryTool{}).Execute(ctx, map[string]any{"id": "tests"})
 	if err != nil || !strings.Contains(read.Text, "go test ./internal") {
 		t.Fatalf("%+v %v", read, err)
 	}
@@ -93,7 +94,7 @@ func TestProjectMemoryNoPersistenceIsReadOnly(t *testing.T) {
 	a.mu.Unlock()
 	ctx := &tools.Context{Context: context.Background()}
 	a.bindProjectMemoryInvocation(ctx, a.configSnapshot(), "turn-1")
-	_, err := (&updateProjectMemoryTool{}).Execute(ctx, map[string]any{"action": "save", "id": "x", "title": "X", "body": "body"})
+	_, err := (&updateMemoryTool{}).Execute(ctx, map[string]any{"action": "save", "id": "x", "title": "X", "body": "body"})
 	if !errors.Is(err, projectmemory.ErrReadOnly) {
 		t.Fatal(err)
 	}
@@ -137,6 +138,10 @@ func TestProjectMemoryToggleUsesDurableSettings(t *testing.T) {
 	}
 	if a.configSnapshot().EnableProjectMemory {
 		t.Fatal("disable was not applied")
+	}
+	reloaded, err := config.LoadFrom(a.configSnapshot().SourcePath())
+	if err != nil || reloaded.EnableProjectMemory {
+		t.Fatalf("disable did not persist to user config: cfg=%+v err=%v", reloaded, err)
 	}
 	records, err := a.persistenceHandle().Read(session.Beginning)
 	if err != nil {
@@ -231,7 +236,7 @@ func TestProjectMemoryToolUsesInvocationWorkspace(t *testing.T) {
 	a.mu.Lock()
 	a.services.cfg.Workspace = t.TempDir()
 	a.mu.Unlock()
-	_, err := (&updateProjectMemoryTool{}).Execute(ctx, map[string]any{
+	_, err := (&updateMemoryTool{}).Execute(ctx, map[string]any{
 		"action": "save", "id": "frozen", "title": "Frozen", "body": "original project",
 	})
 	if err != nil {

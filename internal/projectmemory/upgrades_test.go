@@ -151,7 +151,7 @@ func TestAutoHistorySkipsTurnsWithDirectMemoryWrite(t *testing.T) {
 	add(&session.AssistantCommitted{TurnID: "turn-1", Message: session.Message{
 		Role: "assistant",
 		Content: []session.ContentBlock{
-			{Kind: session.ContentToolCall, ToolCall: &session.ToolCall{CallID: "tc-1", ToolID: "UpdateProjectMemory"}},
+			{Kind: session.ContentToolCall, ToolCall: &session.ToolCall{CallID: "tc-1", ToolID: "UpdateMemory"}},
 			{Kind: session.ContentText, Text: "Remembered."},
 		},
 	}})
@@ -159,7 +159,7 @@ func TestAutoHistorySkipsTurnsWithDirectMemoryWrite(t *testing.T) {
 
 	autoTurns, _ := SelectHistoryTurns(rows, 0, true, func(string) bool { return true })
 	if len(autoTurns) != 0 {
-		t.Fatalf("auto mode should skip turn with direct UpdateProjectMemory write: %+v", autoTurns)
+		t.Fatalf("auto mode should skip turn with direct UpdateMemory write: %+v", autoTurns)
 	}
 	manualTurns, _ := SelectHistoryTurns(rows, 0, false, func(string) bool { return true })
 	if len(manualTurns) != 1 {

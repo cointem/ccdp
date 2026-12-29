@@ -108,10 +108,20 @@ func (m *Model) renderInlineSurface() string {
 		rows = append(rows, "  "+styleToolErr.Render(truncateDisplay(m.modalErr, max(1, width-2))))
 	}
 	position := fmt.Sprintf("%d/%d", m.picker.Index+1, len(m.picker.Options))
-	for _, hint := range selectorHints(max(1, width-2), position) {
+	for _, hint := range selectorHintsFor(m.picker.action.Kind, max(1, width-2), position) {
 		rows = append(rows, "  "+styleHints.Render(hint))
 	}
 	return strings.Join(rows, "\n")
+}
+
+func selectorHintsFor(kind selectorActionKind, width int, position string) []string {
+	if kind == selectorMemory {
+		if width < 44 {
+			return []string{"↑↓ 移动 · Enter 查看 · d 删除", "Esc 取消 · " + position}
+		}
+		return wrapDisplay("↑/↓ 移动 · Enter 查看/操作 · d 删除 · Esc 取消 · "+position, width)
+	}
+	return selectorHints(width, position)
 }
 
 func (m *Model) pickerOptionText(index int) (label, description string, disabled bool) {

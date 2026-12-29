@@ -26,7 +26,7 @@ var activityActions = map[string]activityAction{
 	"runcode": {"code", "运行", "代码"}, "process": {"terminal", "操作", "进程"},
 	"webfetch":  {"book", "读取", "网页"},
 	"readskill": {"skill", "读取", "技能"}, "readoutput": {"book", "读取", "工具输出"},
-	"readprojectmemory": {"book", "读取", "记忆"}, "updateprojectmemory": {"edit", "更新", "记忆"},
+	"readmemory": {"book", "读取", "记忆"}, "updatememory": {"edit", "更新", "记忆"},
 	"toolsearch": {"search", "查找", "工具"},
 	"todowrite":  {"edit", "更新", "待办事项"}, "creategoal": {"new", "创建", "目标"},
 	"getgoal": {"book", "查看", "目标"}, "updategoal": {"edit", "更新", "目标"},

@@ -133,7 +133,7 @@ func SelectHistoryTurns(records []session.Record, after uint64, auto bool, match
 					case session.ContentText:
 						turn.Text += "ASSISTANT: " + block.Text + "\n"
 					case session.ContentToolCall:
-						if block.ToolCall != nil && block.ToolCall.ToolID == "UpdateProjectMemory" {
+						if block.ToolCall != nil && block.ToolCall.ToolID == "UpdateMemory" {
 							mainWroteMemory[e.TurnID] = true
 						}
 					}

@@ -52,7 +52,7 @@ func loadConfigForm(path string) (*configForm, error) {
 		Model               string                           `json:"model"`
 		FallbackModel       string                           `json:"fallback_model"`
 		PermissionMode      string                           `json:"permission_mode"`
-		EnableProjectMemory bool                             `json:"enable_project_memory"`
+		EnableProjectMemory *bool                            `json:"enable_project_memory"`
 		MemoryReadOnly      bool                             `json:"memory_read_only"`
 		MemoryHistory       bool                             `json:"memory_history"`
 		Providers           map[string]config.ProviderConfig `json:"providers"`
@@ -63,9 +63,13 @@ func loadConfigForm(path string) (*configForm, error) {
 	if fields.PermissionMode == "" {
 		fields.PermissionMode = "auto"
 	}
+	enableMemory := true
+	if fields.EnableProjectMemory != nil {
+		enableMemory = *fields.EnableProjectMemory
+	}
 	values := configFormValues{
 		Model: fields.Model, FallbackModel: fields.FallbackModel, PermissionMode: fields.PermissionMode,
-		EnableProjectMemory: fields.EnableProjectMemory, MemoryReadOnly: fields.MemoryReadOnly, MemoryHistory: fields.MemoryHistory,
+		EnableProjectMemory: enableMemory, MemoryReadOnly: fields.MemoryReadOnly, MemoryHistory: fields.MemoryHistory,
 	}
 	for _, id := range slices.Sorted(maps.Keys(fields.Providers)) {
 		stored := fields.Providers[id]

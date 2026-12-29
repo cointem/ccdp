@@ -85,7 +85,18 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 					return
 				}
 			}
+			if ev.Tool.Name == "query:memory" && !isErr {
+				var report protocol.MemoryReport
+				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+					delete(m.operationReports, cmdID)
+					m.openMemoryBrowser(report)
+					return
+				}
+			}
 			if m.handleRewindPrepareResult(cmdID, isErr, ev.Tool.Output) {
+				return
+			}
+			if m.handleMemoryDeleteResult(cmdID, isErr, ev.Tool.Output) {
 				return
 			}
 			if ev.Tool.Name == "restore" {

@@ -369,8 +369,8 @@ func (a *Agent) startSessionServices(rootCancel context.CancelFunc, isolated boo
 // and project skills.
 func (a *Agent) finalizeToolsAndSkills(isolated bool) {
 	a.services.registry.RegisterIn("builtin", tools.NewReadOutputTool())
-	a.services.registry.RegisterIn("builtin", &readProjectMemoryTool{})
-	a.services.registry.RegisterIn("builtin", &updateProjectMemoryTool{})
+	a.services.registry.RegisterIn("builtin", &readMemoryTool{})
+	a.services.registry.RegisterIn("builtin", &updateMemoryTool{})
 	a.services.registry.RegisterIn("builtin", &toolSearchTool{ag: a})
 	a.services.registry.RegisterIn("builtin", &askUserQuestionTool{ag: a})
 	// Final answers arrive automatically. The transcript reader is only

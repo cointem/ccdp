@@ -55,6 +55,7 @@ type readerState struct {
 	enterPending, screenEntered bool
 	previousOffsets             []int64
 	returnReader                *readerState
+	onClose                     func(*Model)
 	historyBefore               uint64
 	historyMore                 bool
 	width                       int
@@ -330,6 +331,9 @@ func (m *Model) closeReader() tea.Cmd {
 	}
 	m.reader = nil
 	m.followOutput = r.returnFollow
+	if r.onClose != nil {
+		r.onClose(m)
+	}
 	m.layout()
 	if !m.followOutput {
 		m.viewport.SetYOffset(r.returnOffset)

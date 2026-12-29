@@ -233,12 +233,12 @@ func toolKind(tool tools.Tool) permissions.ToolKind {
 	case *tools.RunCodeTool:
 		return permissions.KindOrchestration
 	case *tools.ReadTool, *tools.GlobTool, *tools.RgTool, *tools.LSTool,
-		*tools.ReadSkillTool, *tools.CodeNavigateTool, *toolSearchTool, *tools.ReadOutputTool, *readProjectMemoryTool:
+		*tools.ReadSkillTool, *tools.CodeNavigateTool, *toolSearchTool, *tools.ReadOutputTool, *readMemoryTool:
 		return permissions.KindRead
 	case *tools.TodoWriteTool, *tools.CreateGoalTool, *tools.GetGoalTool, *tools.UpdateGoalTool,
 		*askUserQuestionTool:
 		return permissions.KindState
-	case *tools.WriteTool, *tools.EditTool, *updateProjectMemoryTool:
+	case *tools.WriteTool, *tools.EditTool, *updateMemoryTool:
 		return permissions.KindWrite
 	case *tools.BashTool:
 		return permissions.KindShell

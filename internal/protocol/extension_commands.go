@@ -222,6 +222,33 @@ type RewindEntry struct {
 	TurnsDiscarded int       `json:"turns_discarded,omitempty"`
 }
 
+// MemoryReport is the structured JSON payload returned by QueryMemory so UIs
+// can render an interactive memory browser without manual ID entry.
+type MemoryReport struct {
+	Enabled    bool              `json:"enabled"`
+	ReadOnly   bool              `json:"read_only"`
+	History    bool              `json:"history"`
+	ProjectDir string            `json:"project_dir,omitempty"`
+	UserDir    string            `json:"user_dir,omitempty"`
+	Entries    []MemoryEntryView `json:"entries"`
+}
+
+// MemoryEntryView describes one saved durable memory note.
+type MemoryEntryView struct {
+	Scope         string    `json:"scope"` // "project" or "user"
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Kind          string    `json:"kind"`
+	Summary       string    `json:"summary"`
+	Body          string    `json:"body"`
+	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	ReadCount     int       `json:"read_count,omitempty"`
+	SourceSession string    `json:"source_session,omitempty"`
+	SourceTurn    string    `json:"source_turn,omitempty"`
+	SourceCommand string    `json:"source_command,omitempty"`
+	Path          string    `json:"path,omitempty"`
+}
+
 type TrustProjectCommand struct {
 	Revoke bool `json:"revoke,omitempty"`
 }

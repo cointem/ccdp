@@ -149,6 +149,13 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 			return
 		}
 		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
+	} else if msg.report.Kind == protocol.QueryMemory {
+		var report protocol.MemoryReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openMemoryBrowser(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
 	} else {
 		text := strings.TrimSpace(msg.report.Text)
 		if text == "" {
@@ -259,6 +266,9 @@ func (m *Model) applyRecoveredOperations(msg operationsRecoveredMsg) {
 		}
 		m.applyReceipt(receipt, op.Purpose)
 		if m.handleRewindPrepareResult(op.CommandID, receipt.Rejected(), done.Output) {
+			continue
+		}
+		if m.handleMemoryDeleteResult(op.CommandID, receipt.Rejected(), done.Output) {
 			continue
 		}
 		m.applyRewindDraftIfMatching(op.CommandID, !receipt.Rejected())
@@ -388,6 +398,14 @@ func (m *Model) executeSelectorAction(action selectorAction, optionID string) te
 		return m.executeRewindAction(optionID)
 	case selectorRewindApply:
 		return m.executeRewindApply(optionID)
+	case selectorMemory:
+		return m.executeMemorySelection(optionID)
+	case selectorMemoryDetail:
+		return m.executeMemoryDetail(optionID)
+	case selectorMemoryDelete:
+		return m.executeMemoryDelete(optionID)
+	case selectorMemoryMode:
+		return m.executeMemoryMode(optionID)
 	}
 	return nil
 }

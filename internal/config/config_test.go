@@ -220,12 +220,12 @@ func TestTriStateBoolMerge(t *testing.T) {
 		t.Error("enable_project_memory:true was ignored by the merge")
 	}
 
-	// Unset keys fall back to the defaults (web on, memory/guardian off).
+	// Unset keys fall back to the defaults (web/memory on, guardian off).
 	cfg2, err := LoadFrom(filepath.Join(t.TempDir(), "empty.json"))
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if !cfg2.WebToolsEnabled() || cfg2.GuardianEnabled() || cfg2.EnableProjectMemory {
+	if !cfg2.WebToolsEnabled() || cfg2.GuardianEnabled() || !cfg2.EnableProjectMemory {
 		t.Errorf("defaults wrong: web=%v guardian=%v memory=%v",
 			cfg2.WebToolsEnabled(), cfg2.GuardianEnabled(), cfg2.EnableProjectMemory)
 	}
