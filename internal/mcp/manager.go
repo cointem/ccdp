@@ -628,6 +628,55 @@ func (m *Manager) Server(name string) (*Client, bool) {
 	return c, ok
 }
 
+// ServerSnapshot captures one connected MCP server's metadata and published
+// tool definitions for read-only inspection (e.g., /mcp).
+type ServerSnapshot struct {
+	Name      string
+	Transport string
+	Command   string
+	BaseURL   string
+	Tools     []ToolDef
+}
+
+// ServerSnapshots returns sorted read-only snapshots of every connected server
+// and its advertised tool definitions.
+func (m *Manager) ServerSnapshots() []ServerSnapshot {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	names := make([]string, len(m.names))
+	copy(names, m.names)
+	clients := make([]*Client, 0, len(names))
+	for _, name := range names {
+		if c := m.clients[name]; c != nil {
+			clients = append(clients, c)
+		}
+	}
+	m.mu.Unlock()
+
+	sort.Slice(clients, func(i, j int) bool { return clients[i].Name() < clients[j].Name() })
+	out := make([]ServerSnapshot, 0, len(clients))
+	for _, c := range clients {
+		transport := c.cfg.Transport
+		if transport == "" {
+			transport = "stdio"
+		}
+		defs := c.Tools()
+		toolsCopy := make([]ToolDef, len(defs))
+		copy(toolsCopy, defs)
+		sort.Slice(toolsCopy, func(i, j int) bool { return toolsCopy[i].Name < toolsCopy[j].Name })
+		out = append(out, ServerSnapshot{
+			Name:      c.Name(),
+			Transport: transport,
+			Command:   c.cfg.Command,
+			BaseURL:   c.cfg.BaseURL,
+			Tools:     toolsCopy,
+		})
+	}
+	return out
+}
+
 // ToolNames returns server name → advertised tool names for every connected
 // server (used by the /mcp TUI command).
 func (m *Manager) ToolNames() map[string][]string {

@@ -419,24 +419,34 @@ func TestModelPermissionAndSandboxCommands(t *testing.T) {
 	next, cmd := m.runCommand("/sandbox")
 	updated := modelValue(t, next)
 	m = &updated
-	if m.picker != nil {
-		t.Fatalf("/sandbox must be a read-only diagnostic, got picker %#v", m.picker)
+	if m.picker == nil || m.picker.action.Kind != selectorSandbox {
+		t.Fatalf("/sandbox should open interactive sandbox browser, got picker %#v", m.picker)
 	}
-	if len(m.reports) == 0 {
-		t.Fatal("/sandbox did not render the confirmed policy")
-	}
-	policyReport := m.reports[len(m.reports)-1].text
-	for _, want := range []string{"/tmp/project", "/tmp/project/shared", "/tmp/reference", "/tmp/private", "Network: enabled", "revision 7"} {
-		if !strings.Contains(policyReport, want) {
-			t.Errorf("/sandbox diagnostic missing %q: %s", want, policyReport)
+	view := sanitizeANSI(m.renderInlineSurface())
+	for _, want := range []string{"/tmp/project/shared", "/tmp/reference", "/tmp/private", "rev 7"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("/sandbox browser missing %q: %s", want, view)
 		}
 	}
+	if cmd != nil {
+		t.Fatalf("/sandbox should open browser locally without immediate submit, got %v", cmd)
+	}
+	// Select the Seatbelt diagnostics option from the sandbox browser.
+	for i, opt := range m.picker.Options {
+		if opt.ID == "action:doctor" {
+			m.picker.Index = i
+			break
+		}
+	}
+	next, cmd = m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
+	updated = modelValue(t, next)
+	m = &updated
 	if cmd == nil {
-		t.Fatal("/sandbox should request runtime Seatbelt diagnostics")
+		t.Fatal("/sandbox diagnostics action should request runtime Seatbelt diagnostics")
 	}
 	applyTeaCmd(m, cmd)
 	if got := client.submits[len(client.submits)-1]; got.Type != protocol.CommandQuery || got.Query == nil || got.Query.Kind != protocol.QueryDoctor {
-		t.Fatalf("/sandbox must query read-only runtime diagnostics, got %#v", got)
+		t.Fatalf("/sandbox diagnostics must query read-only runtime diagnostics, got %#v", got)
 	}
 
 	m.textarea.SetValue("/help")

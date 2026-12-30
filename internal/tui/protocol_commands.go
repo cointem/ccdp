@@ -170,11 +170,14 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 			delete(m.operationReports, receipt.CommandID)
 		}
 		m.clearRewindPending(receipt.CommandID)
+		m.consumeForkQuery(receipt.CommandID)
 		if receipt.Error != nil {
 			m.clearMemoryDeletePending(receipt.CommandID, receipt.Error.Message)
 		} else {
 			m.clearMemoryDeletePending(receipt.CommandID, "删除记忆被拒绝")
 		}
+		m.handlePermissionsMutationReceipt(receipt)
+		m.handleSandboxMutationReceipt(receipt)
 		// A rejected receipt is terminal for this submission attempt. Keep the
 		// draft in the explicit retry slot, but do not leave it in the
 		// in-flight map: resume and session switching must be available after a
@@ -260,6 +263,8 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 			m.addNotice(Notice{CommandID: receipt.CommandID, Severity: NoticeSuccess, Text: purpose, Sticky: false})
 		}
 	}
+	m.handlePermissionsMutationReceipt(receipt)
+	m.handleSandboxMutationReceipt(receipt)
 }
 
 func (m Model) operationOwnsPresentation(commandID protocol.CommandID) bool {
@@ -305,6 +310,9 @@ func (m *Model) applyCommandError(msg commandErrorMsg) {
 	}
 	delete(m.operationReports, msg.commandID)
 	m.clearRewindPending(msg.commandID)
+	m.consumeForkQuery(msg.commandID)
+	m.clearPermissionsPending(msg.commandID, errorText(msg.err))
+	m.clearSandboxPending(msg.commandID, errorText(msg.err))
 	if m.question != nil && m.question.pending == msg.commandID {
 		m.question.pending = ""
 	}

@@ -93,6 +93,10 @@ type querySessionClient interface {
 }
 
 func (m *Model) runQuery(kind protocol.QueryKind, purpose string) tea.Cmd {
+	return m.runQueryWithID(nextUICommandID(), kind, purpose)
+}
+
+func (m *Model) runQueryWithID(commandID protocol.CommandID, kind protocol.QueryKind, purpose string) tea.Cmd {
 	if m.client == nil {
 		m.pushStatus("session client unavailable")
 		return nil
@@ -103,7 +107,9 @@ func (m *Model) runQuery(kind protocol.QueryKind, purpose string) tea.Cmd {
 		ctx = context.Background()
 	}
 	sid := protocol.SessionID(m.sessionID)
-	commandID := nextUICommandID()
+	if commandID == "" {
+		commandID = nextUICommandID()
+	}
 	cmd := protocol.Command{ID: commandID, SessionID: sid, Type: protocol.CommandQuery,
 		Query: &protocol.QueryCommand{Kind: kind}}
 	if queryClient, ok := client.(querySessionClient); ok {
@@ -133,6 +139,7 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 		m.clearNotice(msg.commandID)
 	}
 	if msg.err != nil {
+		m.consumeForkQuery(msg.commandID)
 		m.addReport(historyCell{kind: "error", text: "query failed: " + msg.err.Error(), reportID: msg.commandID.String()})
 		m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "query failed: " + msg.err.Error(), Sticky: true})
 	} else if msg.report.Kind == protocol.QueryHooks {
@@ -145,14 +152,40 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 	} else if msg.report.Kind == protocol.QueryRewind {
 		var report protocol.RewindReport
 		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
-			m.openRewindPicker(report)
+			if m.consumeForkQuery(msg.commandID) {
+				m.openForkPicker(report)
+			} else {
+				m.openRewindPicker(report)
+			}
 			return
 		}
+		m.consumeForkQuery(msg.commandID)
 		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
 	} else if msg.report.Kind == protocol.QueryMemory {
 		var report protocol.MemoryReport
 		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
 			m.openMemoryBrowser(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
+	} else if msg.report.Kind == protocol.QueryPermissions {
+		var report protocol.PermissionsReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openPermissionsBrowser(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
+	} else if msg.report.Kind == protocol.QuerySkills {
+		var report protocol.SkillsReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openSkillsBrowser(report)
+			return
+		}
+		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
+	} else if msg.report.Kind == protocol.QueryMCP {
+		var report protocol.MCPReport
+		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {
+			m.openMCPBrowser(report)
 			return
 		}
 		m.addReport(historyCell{kind: "system", text: strings.TrimSpace(msg.report.Text), reportID: msg.commandID.String()})
@@ -398,6 +431,8 @@ func (m *Model) executeSelectorAction(action selectorAction, optionID string) te
 		return m.executeRewindAction(optionID)
 	case selectorRewindApply:
 		return m.executeRewindApply(optionID)
+	case selectorFork:
+		return m.executeForkSelection(optionID)
 	case selectorMemory:
 		return m.executeMemorySelection(optionID)
 	case selectorMemoryDetail:
@@ -406,6 +441,26 @@ func (m *Model) executeSelectorAction(action selectorAction, optionID string) te
 		return m.executeMemoryDelete(optionID)
 	case selectorMemoryMode:
 		return m.executeMemoryMode(optionID)
+	case selectorPermissions:
+		return m.executePermissionsSelection(optionID)
+	case selectorPermissionsDetail:
+		return m.executePermissionsDetail(optionID)
+	case selectorPermissionsDelete:
+		return m.executePermissionsDelete(optionID)
+	case selectorPermissionsMode:
+		return m.executePermissionsMode(optionID)
+	case selectorSandbox:
+		return m.executeSandboxSelection(optionID)
+	case selectorSandboxDetail:
+		return m.executeSandboxDetail(optionID)
+	case selectorSandboxDelete:
+		return m.executeSandboxDelete(optionID)
+	case selectorSkills:
+		return m.executeSkillsSelection(optionID)
+	case selectorMCP:
+		return m.executeMCPServerSelection(optionID)
+	case selectorMCPTools:
+		return m.executeMCPToolSelection(optionID)
 	}
 	return nil
 }

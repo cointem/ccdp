@@ -249,6 +249,51 @@ type MemoryEntryView struct {
 	Path          string    `json:"path,omitempty"`
 }
 
+// PermissionsReport is the structured JSON payload returned by QueryPermissions
+// so UIs can render an interactive permission rule manager.
+type PermissionsReport struct {
+	Mode        string   `json:"mode"`
+	AlwaysAllow []string `json:"always_allow,omitempty"`
+	AlwaysDeny  []string `json:"always_deny,omitempty"`
+}
+
+// SkillsReport is the structured JSON payload returned by QuerySkills so UIs
+// can browse loaded skills and inspect their SKILL.md bodies in a reader.
+type SkillsReport struct {
+	Skills []SkillView `json:"skills"`
+}
+
+// SkillView describes one loaded skill for /skills browsing.
+type SkillView struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Body        string `json:"body,omitempty"`
+	Source      string `json:"source,omitempty"` // "project" or "user"
+	Path        string `json:"path,omitempty"`
+}
+
+// MCPReport is the structured JSON payload returned by QueryMCP so UIs can
+// render a two-level MCP server and tool browser.
+type MCPReport struct {
+	Servers []MCPServerView `json:"servers"`
+}
+
+// MCPServerView describes one connected MCP server and its advertised tools.
+type MCPServerView struct {
+	Name      string        `json:"name"`
+	Transport string        `json:"transport,omitempty"` // "stdio" | "http" | "sse"
+	Target    string        `json:"target,omitempty"`    // command or redacted base_url
+	Tools     []MCPToolView `json:"tools,omitempty"`
+}
+
+// MCPToolView describes one tool exposed by an MCP server.
+type MCPToolView struct {
+	Name          string `json:"name"`
+	QualifiedName string `json:"qualified_name"`
+	Description   string `json:"description,omitempty"`
+	InputSchema   string `json:"input_schema,omitempty"`
+}
+
 type TrustProjectCommand struct {
 	Revoke bool `json:"revoke,omitempty"`
 }

@@ -12,6 +12,7 @@ import (
 	"ccdp/internal/config"
 	"ccdp/internal/goal"
 	"ccdp/internal/hooks"
+	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
 	"ccdp/internal/protocol"
@@ -35,6 +36,7 @@ type queryRuntimeSnapshot struct {
 	providers     []string
 	mcpNames      []string
 	mcpTools      map[string][]string
+	mcpServers    []mcp.ServerSnapshot
 	hooks         hooks.Config
 	skills        []skills.Skill
 	permissions   permissions.Snapshot
@@ -67,7 +69,9 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 	case protocol.QueryDoctor:
 		text = formatQueryDoctor(snapshot)
 	case protocol.QueryPermissions:
-		text = formatQueryPermissions(snapshot)
+		var data []byte
+		data, err = json.Marshal(buildPermissionsReport(snapshot))
+		text = string(data)
 	case protocol.QueryMemory:
 		var report protocol.MemoryReport
 		report, err = a.buildMemoryReport(snapshot.cfg)
@@ -77,13 +81,17 @@ func (a *Agent) Query(ctx context.Context, kind protocol.QueryKind) (protocol.Qu
 			text = string(data)
 		}
 	case protocol.QueryMCP:
-		text = formatQueryMap(snapshot.mcpTools)
+		var data []byte
+		data, err = json.Marshal(buildMCPReport(snapshot.mcpServers))
+		text = string(data)
 	case protocol.QueryHooks:
 		var data []byte
 		data, err = json.Marshal(buildHooksReport(snapshot.hooks))
 		text = string(data)
 	case protocol.QuerySkills:
-		text = formatQuerySkills(snapshot.skills)
+		var data []byte
+		data, err = json.Marshal(buildSkillsReport(snapshot.skills))
+		text = string(data)
 	case protocol.QueryRewind:
 		var report protocol.RewindReport
 		report, err = a.buildRewindReport(snapshot)
@@ -148,11 +156,13 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 	}
 	var mcpNames []string
 	mcpTools := map[string][]string{}
+	var mcpServers []mcp.ServerSnapshot
 	if a.services.mcp != nil {
 		mcpNames = a.services.mcp.Names()
 		for name, names := range a.services.mcp.ToolNames() {
 			mcpTools[name] = append([]string(nil), names...)
 		}
+		mcpServers = a.services.mcp.ServerSnapshots()
 	}
 	var loadedHooks hooks.Config
 	if a.services.hooks != nil {
@@ -169,7 +179,7 @@ func (a *Agent) captureQuerySnapshot(ctx context.Context) *queryRuntimeSnapshot 
 	return &queryRuntimeSnapshot{view: view, history: history, cfg: cfg, sandboxReady: sandboxReady,
 		sandboxDetail: sandboxDetail, sandboxRev: sandboxRevision,
 		sandboxLimits: limits, providers: a.services.models.Names(), mcpNames: append([]string(nil), mcpNames...),
-		mcpTools: mcpTools, hooks: loadedHooks, skills: loadedSkills, permissions: permissionSnapshot}
+		mcpTools: mcpTools, mcpServers: mcpServers, hooks: loadedHooks, skills: loadedSkills, permissions: permissionSnapshot}
 }
 
 func formatQueryConfig(s *queryRuntimeSnapshot) string {
@@ -278,43 +288,98 @@ func formatQueryDoctor(s *queryRuntimeSnapshot) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatQueryPermissions(s *queryRuntimeSnapshot) string {
+func buildPermissionsReport(s *queryRuntimeSnapshot) protocol.PermissionsReport {
 	if s == nil {
-		return ""
+		return protocol.PermissionsReport{}
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Permission mode: %s\n", s.permissions.Mode)
-	b.WriteString("Always allow:\n")
-	if len(s.permissions.Policy.AlwaysAllow) == 0 {
-		b.WriteString("  (none)\n")
+	mode := string(s.permissions.Mode)
+	if mode == "" {
+		mode = s.cfg.PermissionMode
 	}
-	for _, rule := range s.permissions.Policy.AlwaysAllow {
-		b.WriteString("  - " + rule + "\n")
+	return protocol.PermissionsReport{
+		Mode:        mode,
+		AlwaysAllow: append([]string(nil), s.permissions.Policy.AlwaysAllow...),
+		AlwaysDeny:  append([]string(nil), s.permissions.Policy.AlwaysDeny...),
 	}
-	b.WriteString("Always deny:\n")
-	if len(s.permissions.Policy.AlwaysDeny) == 0 {
-		b.WriteString("  (none)\n")
-	}
-	for _, rule := range s.permissions.Policy.AlwaysDeny {
-		b.WriteString("  - " + rule + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatQuerySkills(all []skills.Skill) string {
-	if len(all) == 0 {
-		return "(none)"
-	}
-	var b strings.Builder
-	for _, skill := range all {
-		description := strings.ReplaceAll(skill.Description, "\n", " ")
-		if description == "" {
-			b.WriteString(skill.Name + "\n")
-			continue
+const (
+	maxSkillReportBodyBytes  = 16 << 10
+	maxSkillReportTotalBytes = 320 << 10
+	maxMCPToolSchemaBytes    = 8 << 10
+	maxMCPReportTotalBytes   = 320 << 10
+)
+
+func buildSkillsReport(all []skills.Skill) protocol.SkillsReport {
+	sorted := make([]skills.Skill, len(all))
+	copy(sorted, all)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Source != sorted[j].Source {
+			return sorted[i].Source == "project"
 		}
-		fmt.Fprintf(&b, "%s: %s\n", skill.Name, description)
+		return sorted[i].Name < sorted[j].Name
+	})
+	views := make([]protocol.SkillView, 0, len(sorted))
+	totalBody := 0
+	for _, skill := range sorted {
+		body := skill.Body
+		remaining := max(0, maxSkillReportTotalBytes-totalBody)
+		limit := min(maxSkillReportBodyBytes, remaining)
+		if len(body) > limit {
+			if limit == 0 {
+				body = "…(已达报告体积上限，请直接打开文件查看)"
+			} else {
+				body = truncateResult(body, limit)
+			}
+		}
+		totalBody += len(body)
+		views = append(views, protocol.SkillView{
+			Name:        skill.Name,
+			Description: skill.Description,
+			Body:        body,
+			Source:      skill.Source,
+			Path:        skill.Path,
+		})
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return protocol.SkillsReport{Skills: views}
+}
+
+func buildMCPReport(servers []mcp.ServerSnapshot) protocol.MCPReport {
+	out := make([]protocol.MCPServerView, 0, len(servers))
+	totalSchema := 0
+	for _, srv := range servers {
+		target := srv.Command
+		if srv.BaseURL != "" {
+			target = redactURL(srv.BaseURL)
+		}
+		toolsView := make([]protocol.MCPToolView, 0, len(srv.Tools))
+		for _, def := range srv.Tools {
+			schemaStr := ""
+			if len(def.InputSchema) > 0 && totalSchema < maxMCPReportTotalBytes {
+				if raw, err := json.MarshalIndent(def.InputSchema, "", "  "); err == nil {
+					limit := min(maxMCPToolSchemaBytes, maxMCPReportTotalBytes-totalSchema)
+					schemaStr = string(raw)
+					if len(schemaStr) > limit {
+						schemaStr = truncateResult(schemaStr, limit)
+					}
+					totalSchema += len(schemaStr)
+				}
+			}
+			toolsView = append(toolsView, protocol.MCPToolView{
+				Name:          def.Name,
+				QualifiedName: protocol.MCPToolName(srv.Name, def.Name),
+				Description:   def.Description,
+				InputSchema:   schemaStr,
+			})
+		}
+		out = append(out, protocol.MCPServerView{
+			Name:      srv.Name,
+			Transport: srv.Transport,
+			Target:    target,
+			Tools:     toolsView,
+		})
+	}
+	return protocol.MCPReport{Servers: out}
 }
 
 func countHooks(cfg hooks.Config) int {
@@ -360,22 +425,6 @@ func buildHooksReport(cfg hooks.Config) protocol.HooksReport {
 		})
 	}
 	return protocol.HooksReport{Events: events}
-}
-
-func formatQueryMap(values map[string][]string) string {
-	if len(values) == 0 {
-		return "(none)"
-	}
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	for _, key := range keys {
-		fmt.Fprintf(&b, "%s: %s\n", key, strings.Join(values[key], ", "))
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 func maskKey(k string) string {

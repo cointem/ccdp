@@ -15,13 +15,13 @@
 | `/model`、`/effort`、`/verbosity` | 选择模型、推理强度和回答详细程度 |
 | `/mode` | 选择 `auto` 或 `manual` 审批模式 |
 | `/context`、`/compact` | 查看上下文占用、立即压缩 |
-| `/resume`、`/fork [n]` | 恢复会话、从历史消息分支 |
+| `/resume`、`/fork [n]` | 恢复会话、交互式选择分支位置或从指定消息分支 |
 | `/rewind` | 回退对话历史、创建或恢复文件检查点 |
 | `/review`、`/diff` | 审查改动、查看工作区差异 |
 | `/agents`、`/agent <id>`、`/pending` | 查看子任务、定向控制（含 `parent`/`root`/`stop-tree`）、处理审批与提问 |
 | `/goal <目标>`、`/tasks` | 持续执行目标、查看工作清单 |
 | `/transcript`、`/export [path]` | 阅读完整消息和工具输出、导出 Markdown |
-| `/sandbox`、`/permissions`、`/trust` | 查看或调整沙箱目录、管理权限、授权项目配置 |
+| `/sandbox`、`/permissions`、`/trust` | 交互式管理沙箱目录策略、管理权限规则、授权项目配置 |
 
 运行中按 `Enter` 补充当前任务，按 `Tab` 将消息排到下一轮；命令或文件补全菜单打开时，`Tab` 优先补全。提问面板中按 `Esc` 取消整组提问，Agent 收到取消结果后可继续执行。按 `Ctrl+C` 中断整轮任务。子任务审批会先提示，通过 `/pending` 或 `/agents` 进入处理。
 
@@ -283,7 +283,7 @@ Code Mode 默认开启。模型可以通过 `RunCode` 在一次调用里组合�
 | Hooks | 配置文件的 `hooks`；支持工具调用、输入、压缩和会话生命周期事件 |
 | 自定义 shell 工具 | 配置文件的 `tools`；JSON 参数从 stdin 输入，stdout 返回结果 |
 
-项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp`、`/hooks` 查看已加载扩展，`/config` 查看生效配置与已注册模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
+项目级 Skills 和自定义命令优先于同名用户级内容。`/skills`、`/mcp`、`/hooks` 支持交互式浏览已加载扩展（`/skills` 与 `/mcp` 可直接打开阅读器查看正文与工具 Schema），`/config` 查看生效配置与已注册模型 Provider。内置工具与模型直接注册；自定义工具和 MCP 通过配置加载。
 
 <details>
 <summary>MCP 和 Hooks 配置示例</summary>

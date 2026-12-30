@@ -374,29 +374,12 @@ func (m *Model) executeMemoryMode(optionID string) tea.Cmd {
 }
 
 func (m *Model) openMemoryReader(entry protocol.MemoryEntryView) tea.Cmd {
-	text := formatMemoryEntryText(entry)
-	m.mouseReleasePending = false
-	m.readerSeq++
-	m.readerRequest = m.readerSeq
 	title := fmt.Sprintf("Memory · %s (%s:%s)", sanitizeANSI(entry.Title), entry.Scope, entry.ID)
-	m.reader = &readerState{
-		workspace:    m.workspace,
-		kind:         readerOutput,
-		title:        title,
-		sessionID:    protocol.SessionID(m.sessionID),
-		text:         text,
-		rawText:      text,
-		total:        int64(len(text)),
-		request:      m.readerRequest,
-		returnOffset: m.viewport.YOffset,
-		returnFollow: m.followOutput,
-		onClose: func(m *Model) {
-			if m.memory != nil {
-				m.openMemoryDetail(entry)
-			}
-		},
-	}
-	return m.enterReaderScreen()
+	return m.openTextReader(title, formatMemoryEntryText(entry), func(m *Model) {
+		if m.memory != nil {
+			m.openMemoryDetail(entry)
+		}
+	})
 }
 
 func formatMemoryEntryText(entry protocol.MemoryEntryView) string {

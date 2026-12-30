@@ -130,19 +130,7 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 
 	case "mode":
 		if len(args) == 0 {
-			descriptions := map[permissions.Mode]string{
-				permissions.ModeAuto:   "在已授权环境内自动执行开发任务",
-				permissions.ModeManual: "文件修改与非只读命令前逐次确认",
-			}
-			options := make([]SelectorOption, len(permissions.ValidModes))
-			selected := 0
-			for i, mode := range permissions.ValidModes {
-				if mode == m.mode {
-					selected = i
-				}
-				options[i] = SelectorOption{ID: string(mode), Label: string(mode), Description: descriptions[mode],
-					Current: mode == m.mode}
-			}
+			options, selected := modeSelectorOptions(string(m.mode))
 			return m, m.startSelectorAt("选择审批模式", options, selected, true, selectorAction{Kind: selectorMode})
 		}
 		mode, err := permissions.ParseMode(args[0])
@@ -203,12 +191,8 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 
 	case "sandbox":
 		if len(args) == 0 {
-			runtime := protocol.SandboxRuntimeView{}
-			if m.hasSnapshot {
-				runtime = m.snapshot.SandboxRuntime
-			}
-			m.pushLog("system", formatSandboxPolicy(m.workspace, m.sandboxPolicy(), runtime))
-			return m, m.runQuery(protocol.QueryDoctor, "Seatbelt diagnostics requested")
+			m.openSandboxBrowser()
+			return m, nil
 		}
 		switch args[0] {
 		case "revoke":
@@ -306,16 +290,15 @@ func (m *Model) runCommand(text string) (tea.Model, tea.Cmd) {
 
 	case "fork":
 		// /fork [n] — branch a new session from message n (pi's session tree).
-		// No argument forks the whole history; the abandoned direction is
-		// summarized by the model into the new session.
-		n := -1
-		if len(args) > 0 {
-			v, err := strconv.Atoi(args[0])
-			if err != nil || v < 0 {
-				m.pushLog("error", "usage: /fork [n] (branch from message n; no arg = full copy)")
-				return m, nil
-			}
-			n = v
+		// No argument opens the interactive branch-point picker (with full copy
+		// as the default first option).
+		if len(args) == 0 {
+			return m, m.startForkPicker()
+		}
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 0 {
+			m.pushLog("error", "usage: /fork [n] (branch from message n; no arg = interactive picker)")
+			return m, nil
 		}
 		return m, m.submitCommand(protocol.Command{Type: protocol.CommandFork,
 			Fork: &protocol.Fork{Count: n}}, "forking session…")

@@ -60,11 +60,6 @@ func TestWorkspaceCommandsUseTypedRuntimePayloads(t *testing.T) {
 				t.Fatalf("doctor command = %#v", command)
 			}
 		}},
-		{line: "/sandbox", check: func(t *testing.T, command protocol.Command) {
-			if command.Type != protocol.CommandQuery || command.Query == nil || command.Query.Kind != protocol.QueryDoctor {
-				t.Fatalf("sandbox diagnostic command = %#v", command)
-			}
-		}},
 		{line: "/sandbox add /tmp/shared", check: func(t *testing.T, command protocol.Command) {
 			if command.Type != protocol.CommandSetSandboxPolicy || command.SandboxPolicy == nil || len(command.SandboxPolicy.Policy.AdditionalDirectories) != 1 || command.SandboxPolicy.Policy.AdditionalDirectories[0] != "/tmp/shared" {
 				t.Fatalf("writable root command = %#v", command)
@@ -462,6 +457,19 @@ func TestModePickerKeepsRevisionAfterCommandCompletion(t *testing.T) {
 				if line == "/mode" {
 					if m.picker == nil {
 						t.Fatal("/mode did not open a picker")
+					}
+					next, cmd = m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
+					m = modelValue(t, next)
+				}
+				if line == "/sandbox" {
+					if m.picker == nil || m.picker.action.Kind != selectorSandbox {
+						t.Fatalf("/sandbox did not open sandbox browser: %+v", m.picker)
+					}
+					for i, opt := range m.picker.Options {
+						if opt.ID == "action:doctor" {
+							m.picker.Index = i
+							break
+						}
 					}
 					next, cmd = m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
 					m = modelValue(t, next)

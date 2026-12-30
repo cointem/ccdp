@@ -77,12 +77,21 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 		if ev.Tool != nil {
 			cmdID := protocol.CommandID(ev.Tool.ID.String())
 			isErr := ev.Tool.Status == "error" || ev.Tool.Status == "denied"
-			if ev.Tool.Name == "query:rewind" && !isErr {
-				var report protocol.RewindReport
-				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
-					delete(m.operationReports, cmdID)
-					m.openRewindPicker(report)
-					return
+			if ev.Tool.Name == "query:rewind" {
+				if isErr {
+					m.consumeForkQuery(cmdID)
+				} else {
+					var report protocol.RewindReport
+					if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+						delete(m.operationReports, cmdID)
+						if m.consumeForkQuery(cmdID) {
+							m.openForkPicker(report)
+						} else {
+							m.openRewindPicker(report)
+						}
+						return
+					}
+					m.consumeForkQuery(cmdID)
 				}
 			}
 			if ev.Tool.Name == "query:memory" && !isErr {
@@ -90,6 +99,30 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
 					delete(m.operationReports, cmdID)
 					m.openMemoryBrowser(report)
+					return
+				}
+			}
+			if ev.Tool.Name == "query:permissions" && !isErr {
+				var report protocol.PermissionsReport
+				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+					delete(m.operationReports, cmdID)
+					m.openPermissionsBrowser(report)
+					return
+				}
+			}
+			if ev.Tool.Name == "query:skills" && !isErr {
+				var report protocol.SkillsReport
+				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+					delete(m.operationReports, cmdID)
+					m.openSkillsBrowser(report)
+					return
+				}
+			}
+			if ev.Tool.Name == "query:mcp" && !isErr {
+				var report protocol.MCPReport
+				if json.Unmarshal([]byte(strings.TrimSpace(ev.Tool.Output)), &report) == nil {
+					delete(m.operationReports, cmdID)
+					m.openMCPBrowser(report)
 					return
 				}
 			}
@@ -268,6 +301,9 @@ func (m *Model) applySnapshot(snapshot protocol.SessionView) {
 		m.receiptKeys = nil
 		m.receiptOrder = nil
 		m.rewind = nil
+		m.fork = nil
+		m.permissions = nil
+		m.sandbox = nil
 	}
 	if snapshot.Busy {
 		if !snapshot.WorkStartedAt.IsZero() {

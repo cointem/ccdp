@@ -304,6 +304,28 @@ func (m *Model) openTranscriptReader() tea.Cmd {
 	return m.enterReaderScreen()
 }
 
+// openTextReader opens a bounded read-only text buffer in the shared
+// full-screen reader and invokes onClose when the user presses Esc.
+func (m *Model) openTextReader(title, text string, onClose func(*Model)) tea.Cmd {
+	m.mouseReleasePending = false
+	m.readerSeq++
+	m.readerRequest = m.readerSeq
+	m.reader = &readerState{
+		workspace:    m.workspace,
+		kind:         readerOutput,
+		title:        title,
+		sessionID:    protocol.SessionID(m.sessionID),
+		text:         text,
+		rawText:      text,
+		total:        int64(len(text)),
+		request:      m.readerRequest,
+		returnOffset: m.viewport.YOffset,
+		returnFollow: m.followOutput,
+		onClose:      onClose,
+	}
+	return m.enterReaderScreen()
+}
+
 // setOutputReader updates the source view without operating the active terminal.
 func (m *Model) setOutputReader(msg agentOutputMsg) {
 	previous := m.reader

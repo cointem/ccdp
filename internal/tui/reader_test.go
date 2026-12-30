@@ -213,9 +213,20 @@ func TestForkReportsCreatedSessionID(t *testing.T) {
 	initial := <-sub.Updates()
 	next, _ := m.Update(watchUpdateMsg{sessionID: protocol.SessionID(m.sessionID), generation: m.watchGeneration, sub: sub, update: initial})
 	m = modelValue(t, next)
-	_, submit := m.runCommand("/fork")
+	next, submit := m.runCommand("/fork")
+	m = modelValue(t, next)
 	if submit == nil {
 		t.Fatal("fork unavailable")
+	}
+	next, _ = m.Update(submit())
+	m = modelValue(t, next)
+	if m.picker == nil || m.picker.action.Kind != selectorFork {
+		t.Fatalf("expected fork picker after /fork, got %+v", m.picker)
+	}
+	next, submit = m.handlePickerKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m = modelValue(t, next)
+	if submit == nil {
+		t.Fatal("confirming fork option returned nil command")
 	}
 	next, _ = m.Update(submit())
 	m = modelValue(t, next)

@@ -115,11 +115,25 @@ func (m *Model) renderInlineSurface() string {
 }
 
 func selectorHintsFor(kind selectorActionKind, width int, position string) []string {
-	if kind == selectorMemory {
-		if width < 44 {
-			return []string{"↑↓ 移动 · Enter 查看 · d 删除", "Esc 取消 · " + position}
+	type hintSpec struct {
+		narrowWidth int
+		narrowLine1 string
+		escLabel    string
+		widePrefix  string
+	}
+	specs := map[selectorActionKind]hintSpec{
+		selectorMemory:      {44, "↑↓ 移动 · Enter 查看 · d 删除", "Esc 取消", "↑/↓ 移动 · Enter 查看/操作 · d 删除 · Esc 取消 · "},
+		selectorPermissions: {44, "↑↓ 移动 · Enter 操作 · d 删除", "Esc 取消", "↑/↓ 移动 · Enter 操作 · d 删除 · Esc 取消 · "},
+		selectorSandbox:     {44, "↑↓ 移动 · Enter 操作 · d 移除", "Esc 取消", "↑/↓ 移动 · Enter 操作 · d 移除 · Esc 取消 · "},
+		selectorSkills:      {40, "↑↓ 移动 · Enter 查看正文", "Esc 取消", "↑/↓ 移动 · Enter 查看正文 · Esc 取消 · "},
+		selectorMCP:         {40, "↑↓ 移动 · Enter 查看工具", "Esc 取消", "↑/↓ 移动 · Enter 查看工具 · Esc 取消 · "},
+		selectorMCPTools:    {40, "↑↓ 移动 · Enter 查看详情", "Esc 返回", "↑/↓ 移动 · Enter 查看详情 · Esc 返回 · "},
+	}
+	if spec, ok := specs[kind]; ok {
+		if width < spec.narrowWidth {
+			return []string{spec.narrowLine1, spec.escLabel + " · " + position}
 		}
-		return wrapDisplay("↑/↓ 移动 · Enter 查看/操作 · d 删除 · Esc 取消 · "+position, width)
+		return wrapDisplay(spec.widePrefix+position, width)
 	}
 	return selectorHints(width, position)
 }

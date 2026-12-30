@@ -188,11 +188,39 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, restoreMouseCmd()
 	case "d", "backspace", "delete":
-		if m.picker.action.Kind == selectorMemory && m.memory != nil && !m.memory.report.ReadOnly && m.picker.Index >= 0 && m.picker.Index < len(m.picker.Options) {
-			if entry, ok := m.findMemoryEntry(m.picker.Options[m.picker.Index].ID); ok {
-				m.picker = nil
-				m.syncViewportHeight()
-				return m, m.openMemoryDeleteConfirm(entry)
+		if m.picker.Index >= 0 && m.picker.Index < len(m.picker.Options) {
+			optID := m.picker.Options[m.picker.Index].ID
+			switch m.picker.action.Kind {
+			case selectorMemory:
+				if m.memory != nil && !m.memory.report.ReadOnly {
+					if entry, ok := m.findMemoryEntry(optID); ok {
+						m.picker = nil
+						m.syncViewportHeight()
+						return m, m.openMemoryDeleteConfirm(entry)
+					}
+				}
+			case selectorPermissions:
+				if m.permissions != nil {
+					if ref, idx, ok := m.findPermissionsRule(optID); ok {
+						m.permissions.lastIndex = idx
+						m.picker = nil
+						m.syncViewportHeight()
+						return m, m.openPermissionsDeleteConfirm(ref)
+					}
+				}
+			case selectorSandbox:
+				if m.sandbox != nil {
+					if ref, idx, ok := m.findSandboxEntry(optID); ok {
+						if m.busy {
+							m.modalErr = "/sandbox 修改在 Agent 运行期间不可用"
+							return m, nil
+						}
+						m.sandbox.lastIndex = idx
+						m.picker = nil
+						m.syncViewportHeight()
+						return m, m.openSandboxDeleteConfirm(ref)
+					}
+				}
 			}
 		}
 	case "esc":
@@ -208,6 +236,21 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case selectorMemoryDetail, selectorMemoryDelete, selectorMemoryMode:
 			if m.memory != nil {
 				m.openMemoryBrowserAt(m.memory.report, m.memory.lastIndex)
+				return m, nil
+			}
+		case selectorPermissionsDetail, selectorPermissionsDelete, selectorPermissionsMode:
+			if m.permissions != nil {
+				m.openPermissionsBrowserAt(m.permissions.report, m.permissions.lastIndex)
+				return m, nil
+			}
+		case selectorSandboxDetail, selectorSandboxDelete:
+			if m.sandbox != nil {
+				m.openSandboxBrowserAt(m.sandbox.policy, m.sandbox.runtime, m.sandbox.lastIndex)
+				return m, nil
+			}
+		case selectorMCPTools:
+			if m.mcp != nil {
+				m.openMCPBrowserAt(m.mcp.report, m.mcp.serverIndex)
 				return m, nil
 			}
 		}

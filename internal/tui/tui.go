@@ -139,7 +139,12 @@ type Model struct {
 	readerRequest uint64
 
 	rewind      *rewindUIState
+	fork        *forkUIState
 	memory      *memoryUIState
+	permissions *permissionsUIState
+	sandbox     *sandboxUIState
+	skills      *skillsUIState
+	mcp         *mcpUIState
 	hooksEvents []protocol.HookEventView
 }
 
@@ -154,13 +159,24 @@ const (
 	selectorAgent        selectorActionKind = "agent"
 	selectorHooks        selectorActionKind = "hooks"
 	selectorHooksDetail  selectorActionKind = "hooks_detail"
-	selectorRewind       selectorActionKind = "rewind"
-	selectorRewindAction selectorActionKind = "rewind_action"
-	selectorRewindApply  selectorActionKind = "rewind_apply"
-	selectorMemory       selectorActionKind = "memory"
-	selectorMemoryDetail selectorActionKind = "memory_detail"
-	selectorMemoryDelete selectorActionKind = "memory_delete"
-	selectorMemoryMode   selectorActionKind = "memory_mode"
+	selectorRewind            selectorActionKind = "rewind"
+	selectorRewindAction      selectorActionKind = "rewind_action"
+	selectorRewindApply       selectorActionKind = "rewind_apply"
+	selectorFork              selectorActionKind = "fork"
+	selectorMemory            selectorActionKind = "memory"
+	selectorMemoryDetail      selectorActionKind = "memory_detail"
+	selectorMemoryDelete      selectorActionKind = "memory_delete"
+	selectorMemoryMode        selectorActionKind = "memory_mode"
+	selectorPermissions       selectorActionKind = "permissions"
+	selectorPermissionsDetail selectorActionKind = "permissions_detail"
+	selectorPermissionsDelete selectorActionKind = "permissions_delete"
+	selectorPermissionsMode   selectorActionKind = "permissions_mode"
+	selectorSandbox           selectorActionKind = "sandbox"
+	selectorSandboxDetail     selectorActionKind = "sandbox_detail"
+	selectorSandboxDelete     selectorActionKind = "sandbox_delete"
+	selectorSkills            selectorActionKind = "skills"
+	selectorMCP               selectorActionKind = "mcp"
+	selectorMCPTools          selectorActionKind = "mcp_tools"
 )
 
 type selectorAction struct {
