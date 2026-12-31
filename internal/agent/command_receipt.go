@@ -95,11 +95,12 @@ func (a *Agent) rejectedReceipt(cmd protocol.Command, code protocol.ErrorCode, m
 	digest, digestErr := commandInputDigest(cmd)
 	a.mu.Lock()
 	if digestErr == nil {
-		if prior, exists := a.inbox.seenCommands[cmd.ID]; !exists || prior == digest {
-			if _, already := a.inbox.seenReceipts[cmd.ID]; !already {
-				a.inbox.seenCommands[cmd.ID] = digest
-				a.inbox.seenReceipts[cmd.ID] = r
-			}
+		if a.inbox.commands == nil {
+			a.inbox.commands = make(map[protocol.CommandID]seenCommand)
+		}
+		entry, exists := a.inbox.commands[cmd.ID]
+		if (!exists || entry.digest == digest) && !entry.hasReceipt {
+			a.inbox.commands[cmd.ID] = seenCommand{digest: digest, receipt: r, hasReceipt: true}
 		}
 	}
 	a.mu.Unlock()
@@ -122,7 +123,7 @@ func (a *Agent) revisionLocked() protocol.Revision {
 		logSeq = uint64(p.CurrentCursor())
 	}
 	return protocol.Revision{LogSeq: logSeq, SettingsRev: a.sequences.settingsRev,
-		ContextRev: a.sequences.contextRev, CatalogVersion: a.sequences.catalogVersion, ViewGeneration: a.sequences.viewGeneration}
+		ContextRev: a.sequences.contextRev, CatalogVersion: a.sequences.catalogVersion, ViewGeneration: 1}
 }
 
 func (a *Agent) receipt(cmd protocol.Command, status protocol.ReceiptStatus, op protocol.OperationID, err *protocol.CommandError) protocol.Receipt {
@@ -190,7 +191,13 @@ func (a *Agent) publishCommandReceipt(cmd protocol.Command, status protocol.Rece
 	r := protocol.Receipt{CommandID: cmd.ID, SessionID: cmd.SessionID, Status: status,
 		Revision: a.revisionLocked(), OperationID: op, Error: err}
 	if cmd.ID != "" {
-		a.inbox.seenReceipts[cmd.ID] = r
+		if a.inbox.commands == nil {
+			a.inbox.commands = make(map[protocol.CommandID]seenCommand)
+		}
+		entry := a.inbox.commands[cmd.ID]
+		entry.receipt = r
+		entry.hasReceipt = true
+		a.inbox.commands[cmd.ID] = entry
 	}
 	view := a.stateLocked()
 	state := protocol.Update{Type: protocol.UpdateState, Cursor: protocol.Cursor{LogSeq: r.Revision.LogSeq, ViewGeneration: r.Revision.ViewGeneration}, Revision: r.Revision, State: &view, Catalog: a.catalogUpdateLocked()}
@@ -245,10 +252,16 @@ func (a *Agent) restoredCommandReceipt(cmd protocol.Command, state durableComman
 	r := protocol.Receipt{CommandID: cmd.ID, SessionID: cmd.SessionID,
 		Status: status, Revision: a.revision(), OperationID: operationID, Error: commandErr}
 	a.mu.Lock()
-	if digest, err := commandInputDigest(cmd); err == nil {
-		a.inbox.seenCommands[cmd.ID] = digest
+	if a.inbox.commands == nil {
+		a.inbox.commands = make(map[protocol.CommandID]seenCommand)
 	}
-	a.inbox.seenReceipts[cmd.ID] = r
+	entry := a.inbox.commands[cmd.ID]
+	if digest, err := commandInputDigest(cmd); err == nil {
+		entry.digest = digest
+	}
+	entry.receipt = r
+	entry.hasReceipt = true
+	a.inbox.commands[cmd.ID] = entry
 	a.mu.Unlock()
 	return r
 }
@@ -265,8 +278,8 @@ func (a *Agent) emit(ev protocol.EventView) {
 	ev = protocol.CloneEventView(ev)
 	if ev.Kind == protocol.EventToolResult {
 		a.mu.Lock()
-		if a.publications.deferToolEvents && (ev.Tool == nil || ev.Tool.ParentCallID == "") {
-			a.publications.deferredToolEvents = append(a.publications.deferredToolEvents, ev)
+		if a.views.deferToolEvents && (ev.Tool == nil || ev.Tool.ParentCallID == "") {
+			a.views.deferredToolEvents = append(a.views.deferredToolEvents, ev)
 			a.mu.Unlock()
 			return
 		}

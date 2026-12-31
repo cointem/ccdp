@@ -138,21 +138,17 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 	}
 
 	a := &Agent{
-		configuredModel: baseCfg.Model,
 		services: sessionServices{
-			baseCfg:    baseCfg,
-			trustStore: cfg.TrustStore,
-			registry:   host.registry,
-			mcp:        mcp.NewManager(),
-			perms:      cfg.PermManager(),
-			models:     host.models,
-			cfg:        cfg,
+			baseCfg:  baseCfg,
+			registry: host.registry,
+			mcp:      mcp.NewManager(),
+			perms:    cfg.PermManager(),
+			models:   host.models,
+			cfg:      cfg,
 		},
 		conversation: conversationState{
-			sessionID:      sid,
-			createdAt:      createdAt,
-			branchPoint:    0,
-			sessionStartAt: createdAt,
+			sessionID: sid,
+			createdAt: createdAt,
 		},
 		discovery: toolDiscoveryData{
 			customPerms: customPerms,
@@ -164,20 +160,17 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 		modelsState: modelState{
 			primaryBinding:  host.primaryBinding,
 			fallbackBinding: host.fallbackBinding,
+			configuredModel: baseCfg.Model,
 		},
 		inbox: dedupState{
-			seenReceipts:     make(map[protocol.CommandID]protocol.Receipt),
-			seenCommands:     make(map[protocol.CommandID]string),
-			seenInputs:       make(map[protocol.InputID]protocol.Receipt),
-			seenInputBody:    make(map[protocol.InputID]string),
+			commands:         make(map[protocol.CommandID]seenCommand),
+			inputs:           make(map[protocol.InputID]seenInput),
 			inputAttachments: make(map[protocol.InputID]frozenInputAttachments),
 		},
-		publications: watchState{},
 		sequences: seqState{
 			settingsRev:    1,
 			contextRev:     1,
 			catalogVersion: 1,
-			viewGeneration: 1,
 		},
 		owner: newSessionOwner(),
 		lifecycle: sessionLifecycle{
@@ -193,7 +186,7 @@ func newAgentWithOptions(cfg *config.Config, initial *archive.Snapshot, opts Opt
 	if err := a.finalizeConstruction(initial, opts, isolated, rootCancel); err != nil {
 		return nil, err
 	}
-	a.constructionComplete = true
+	a.lifecycle.constructionComplete = true
 	a.startMemoryHistoryWorker()
 	return a, nil
 }
@@ -250,13 +243,7 @@ func (a *Agent) finalizeConstruction(initial *archive.Snapshot, opts Options, is
 // applySessionLineage records child/parent identity and the child hard-policy
 // state derived from options.
 func (a *Agent) applySessionLineage(opts Options, isolated bool) {
-	a.conversation.goalOwner, a.conversation.goalOwnerID = opts.goalOwner, opts.goalOwnerID
-	if opts.ParentSessionID != "" {
-		// Child lineage is part of the new session's identity, not a live
-		// pointer back into the parent. The option is copied at construction
-		// and the normal snapshot/persistence path owns the durable projection.
-		a.conversation.parentID = opts.ParentSessionID
-	}
+	a.goal.owner, a.goal.ownerID = opts.goalOwner, opts.goalOwnerID
 	if opts.Permissions != nil {
 		a.services.perms = opts.Permissions.Clone()
 	}
@@ -268,8 +255,6 @@ func (a *Agent) applySessionLineage(opts Options, isolated bool) {
 			purpose:           opts.Purpose,
 			nonInteractive:    opts.NonInteractive,
 			allowed:           cloneChildAllowed(opts.AllowedTools),
-			parentSession:     opts.ParentSessionID,
-			perms:             a.services.perms,
 			access:            opts.access,
 		}
 	}
@@ -285,7 +270,6 @@ func (a *Agent) applyInitialSnapshot(initial *archive.Snapshot) {
 	for id, attachments := range initial.PendingAttachments {
 		a.inbox.inputAttachments[protocol.InputID(id)] = frozenInputAttachments{Attachments: messages.CloneImageAttachments(attachments), Frozen: true}
 	}
-	a.conversation.parentID, a.conversation.branchPoint, a.conversation.branchSummary = initial.ParentID, initial.BranchPoint, initial.BranchSummary
 	a.sequences.turnSeq, a.sequences.stepSeq = initial.TurnSeq, initial.StepSeq
 }
 
@@ -299,11 +283,15 @@ func (a *Agent) acquirePersistence(initial *archive.Snapshot, opts Options, root
 	}
 	a.services.resources = tools.NewResourcesWithContext(a.conversation.sessionID, resourceDir, a.lifecycle.rootCtx, a.services.cfg.ExecutorID, a.services.cfg.RuntimeRoot)
 	a.modelsState.activeBinding = a.modelsState.primaryBinding
+	parentID := opts.ParentSessionID
+	if initial != nil && initial.ParentID != "" {
+		parentID = initial.ParentID
+	}
 	openErr := error(nil)
 	if initial == nil && a.services.cfg.SessionID != "" {
-		openErr = a.openPersistenceMode(true, opts.journalBackend)
+		openErr = a.openPersistenceMode(true, parentID, opts.journalBackend)
 	} else {
-		openErr = a.openPersistenceMode(false, opts.journalBackend)
+		openErr = a.openPersistenceMode(false, parentID, opts.journalBackend)
 	}
 	if openErr != nil {
 		a.abortConstruction(rootCancel, false)
@@ -323,7 +311,7 @@ func (a *Agent) replayOwnedStore(initial *archive.Snapshot, opts Options, rootCa
 		replayErr := error(nil)
 		if len(opts.memoryResume) > 0 {
 			replayErr = p.RestoreMemoryRun(opts.memoryResume, opts.memoryBlobs)
-			a.transcript = p.TranscriptView()
+			a.views.transcript = p.TranscriptView()
 		} else {
 			replayErr = p.populateMemoryResume(initial)
 		}
@@ -362,7 +350,6 @@ func (a *Agent) replayOwnedStore(initial *archive.Snapshot, opts Options, rootCa
 			for id, attachments := range owned.PendingAttachments {
 				a.inbox.inputAttachments[protocol.InputID(id)] = frozenInputAttachments{Attachments: messages.CloneImageAttachments(attachments), Frozen: true}
 			}
-			a.conversation.parentID, a.conversation.branchPoint, a.conversation.branchSummary = owned.ParentID, owned.BranchPoint, owned.BranchSummary
 			if owned.TurnSeq > a.sequences.turnSeq {
 				a.sequences.turnSeq = owned.TurnSeq
 			}

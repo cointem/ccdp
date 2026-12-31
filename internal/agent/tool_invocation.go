@@ -315,7 +315,7 @@ func (a *Agent) buildToolContext(tc messages.ToolCall, turnCtx context.Context, 
 	// Provider call IDs are response-local and may repeat on a later step.
 	a.mu.Lock()
 	turn, step := a.sequences.turnSeq, a.sequences.stepSeq
-	goalID := a.conversation.stepGoalID
+	goalID := a.goal.stepID
 	a.mu.Unlock()
 	tctx.Goals = goalToolControl{agent: a, goalID: goalID}
 	tctx.AgentCommandID = protocol.CommandID(messages.StableID("agent-tool", struct {

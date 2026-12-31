@@ -55,6 +55,9 @@ type modelState struct {
 	// The active binding keeps model, endpoint/provider identity, and client as
 	// one immutable unit, swapped atomically when a model change applies.
 	activeBinding modelBinding
+	// configuredModel is the launch/saved default model, independent of the
+	// active selection, so switching models does not hide it from the picker.
+	configuredModel string
 }
 
 func (s *modelState) setPrimary(binding modelBinding) {
@@ -105,22 +108,6 @@ func (s *modelState) restorePrimary() {
 	s.activeBinding = primary
 }
 
-// budgetState groups per-turn tool-output accounting (guarded by mu).
-type budgetState struct {
-	outputBudget int
-}
-
-// turnMemoryState groups context usage / guardian / interrupt bookkeeping (guarded
-// by mu).
-type turnMemoryState struct {
-	tokenBaseline struct {
-		promptTokens int
-		historyLen   int
-	}
-	guardianUses  int
-	interruptNote bool
-}
-
 // seqState groups the monotonic revision/sequence counters (guarded by mu).
 type seqState struct {
 	settingsRev    uint64
@@ -128,23 +115,39 @@ type seqState struct {
 	catalogVersion uint64
 	turnSeq        uint64
 	stepSeq        uint64
-	viewGeneration uint64
 	logSeq         uint64
 }
 
-// dedupState groups the protocol command/input dedup indexes (guarded by mu).
+type seenCommand struct {
+	digest     string
+	receipt    protocol.Receipt
+	hasReceipt bool
+}
+
+type seenInput struct {
+	digest  string
+	receipt protocol.Receipt
+}
+
+// dedupState groups the protocol command/input dedup indexes and wake signal (guarded by mu).
 type dedupState struct {
 	agentActivity    chan struct{}
-	agentAttention   map[protocol.SessionID]string
-	seenReceipts     map[protocol.CommandID]protocol.Receipt
-	seenCommands     map[protocol.CommandID]string
-	seenInputs       map[protocol.InputID]protocol.Receipt
-	seenInputBody    map[protocol.InputID]string
+	commands         map[protocol.CommandID]seenCommand
+	inputs           map[protocol.InputID]seenInput
 	inputAttachments map[protocol.InputID]frozenInputAttachments
 }
 
-// watchState holds stream coalescing state. Guarded by mu; only the owner consumes publications.
-type watchState struct {
+// viewState holds snapshot/projection caches, transcript, hub, and stream coalescing state.
+// Guarded by mu; hub and publication consumption belong exclusively to the session owner.
+type viewState struct {
+	hub                 *sessionview.Hub // owner access only
+	transcript          *sessionview.Transcript
+	projection          snapshotProjection
+	toolsTokensEstimate int
+	historyTokenCache   struct {
+		first  *messages.Message
+		prefix []int
+	}
 	deferToolEvents       bool
 	deferredToolEvents    []protocol.EventView
 	statePending          bool
@@ -161,7 +164,6 @@ type sessionServices struct {
 	supervisorOwner bool
 	cfg             *config.Config
 	baseCfg         config.Config // user/CLI config before workspace overrides
-	trustStore      *config.TrustStore
 	registry        *tools.Registry
 	perms           *permissions.Manager
 	hooks           *hooks.Manager
@@ -176,42 +178,67 @@ type sessionServices struct {
 	persistenceErr error
 }
 
-// childRuntimeBindings holds the child-runtime hard-policy boundary.
+func (a *Agent) trustStoreLocked() *config.TrustStore {
+	if a.services.cfg != nil && a.services.cfg.TrustStore != nil {
+		return a.services.cfg.TrustStore
+	}
+	return config.DefaultTrustStore()
+}
+
+// childRuntimeBindings holds the child-runtime hard-policy boundary and supervision state.
 type childRuntimeBindings struct {
 	childState    *childRuntimeState
 	childSlots    *childSlots
 	guardianSlots *childSlots
 	childStep     *childStepSnapshot
+	finalization  *childFinalization // admission shares the close boundary under mu
+	attention     map[protocol.SessionID]string
 }
 
-// conversationState groups identity and history (guarded by mu where documented).
+// conversationState groups session identity, durable history, and counters (guarded by mu where documented).
 type conversationState struct {
 	durable         replay.State
 	recoveryBase    int
 	recoveryLength  int
 	recoveryView    []messages.Message
 	recoveryHistory []messages.Message // synthetic recovery view, discarded at the next history commit
-	goalOwner       goalAccountTarget
-	goalOwnerID     string
-	turnGoalID            string
-	stepGoalID            string
-	goalTurnCalls         int
-	goalEmptyTurns        int
-	goalTurnSucceededTool bool
-	goalTurnFailedExec    bool
-	goalExecFailureTurns  int
-	sessionID             string
-	createdAt       time.Time
-	// Session lineage is set by Fork and recorded in the session log.
-	parentID      string
-	branchPoint   int
-	branchSummary string
-	// sessionStartAt fixes the environment "Date" once per session so the
-	// system prompt prefix stays byte-identical across turns (prompt cache).
-	sessionStartAt time.Time
+	sessionID       string
+	// createdAt fixes the session creation timestamp (also used for the
+	// environment "Date" so the system prompt prefix stays cache-stable).
+	createdAt time.Time
+	toolUses  int
 	// modelSwitchMsg is injected into the next request's system prompt after a
 	// model switch (Codex's ModelSwitchInstructions), then cleared.
 	modelSwitchMsg string
+}
+
+// goalState groups active goal ownership and per-turn goal accounting (guarded by mu).
+type goalState struct {
+	owner             goalAccountTarget
+	ownerID           string
+	turnID            string
+	stepID            string
+	turnCalls         int
+	emptyTurns        int
+	turnSucceededTool bool
+	turnFailedExec    bool
+	execFailureTurns  int
+}
+
+// memoryState groups in-memory session retention and background history extraction state.
+type memoryState struct {
+	sessions         *memorySessionCatalog
+	historyDone      chan struct{}
+	historyCancel    context.CancelFunc
+	historyAutomatic bool
+	historyRunning   bool
+	historyAttempt   time.Time
+}
+
+// diagnosticTrace owns the append-only diagnostics stream file.
+type diagnosticTrace struct {
+	mu   sync.Mutex
+	file *os.File
 }
 
 // toolDiscoveryData groups per-custom-tool and deferred-tool admission state.
@@ -233,14 +260,21 @@ func (d *toolDiscoveryData) clearDiscoveredMCP() {
 	}
 }
 
-// turnLifecycleData groups the per-turn inbox/interrupt state. Guarded by mu.
-type turnLifecycleData struct {
+// turnState groups per-turn execution, interrupt, budget, and context-baseline state (guarded by mu).
+type turnState struct {
 	busy          bool
 	workStartedAt time.Time
 	workLabel     string
 	interruptFlag bool
+	interruptNote bool
 	turnCancel    context.CancelFunc
 	turnCtx       context.Context
+	outputBudget  int
+	guardianUses  int
+	tokenBaseline struct {
+		promptTokens int
+		historyLen   int
+	}
 }
 
 // sessionLifecycle groups the process/lifecycle machinery for a session.
@@ -248,7 +282,7 @@ type sessionLifecycle struct {
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
 
-	runStartedFlag bool
+	constructionComplete bool // immutable once the constructor returns
 
 	turnWG      sync.WaitGroup
 	operationWG sync.WaitGroup

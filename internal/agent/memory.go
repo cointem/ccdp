@@ -478,10 +478,10 @@ type memoryRunRecords struct {
 func (a *Agent) memorySessionCatalog() *memorySessionCatalog {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.memorySessions == nil {
-		a.memorySessions = &memorySessionCatalog{sessions: make(map[string]*memorySession)}
+	if a.memory.sessions == nil {
+		a.memory.sessions = &memorySessionCatalog{sessions: make(map[string]*memorySession)}
 	}
-	return a.memorySessions
+	return a.memory.sessions
 }
 
 func (a *Agent) retainMemorySession(c *memorySessionCatalog) error {

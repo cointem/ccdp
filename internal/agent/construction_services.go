@@ -397,7 +397,6 @@ func (a *Agent) finalizeToolsAndSkills(isolated bool) {
 func (a *Agent) openTraceAndSupervisor(opts Options) error {
 	a.openTrace()
 	a.services.hooks.SetTranscript(a.TracePath())
-	a.streamEpoch = nextRuntimeID("stream")
 	if opts.Supervisor != nil {
 		a.services.supervisor = opts.Supervisor
 	} else {

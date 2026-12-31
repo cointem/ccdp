@@ -455,11 +455,11 @@ func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
 				}
 				if interactionID != "" {
 					a.mu.Lock()
-					if a.inbox.agentAttention == nil {
-						a.inbox.agentAttention = map[protocol.SessionID]string{}
+					if a.children.attention == nil {
+						a.children.attention = map[protocol.SessionID]string{}
 					}
-					fresh := a.inbox.agentAttention[row.SessionID] != interactionID
-					a.inbox.agentAttention[row.SessionID] = interactionID
+					fresh := a.children.attention[row.SessionID] != interactionID
+					a.children.attention[row.SessionID] = interactionID
 					a.mu.Unlock()
 					if fresh {
 						return "attention", nil

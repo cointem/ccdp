@@ -38,13 +38,14 @@ func TestInputAdmissionSubmitCancellationAfterEnqueueIsUnknown(t *testing.T) {
 			defer callerCancel()
 			// Hold the owner loop at the queue boundary: receipt production is
 			// deliberately blocked, so cancellation happens after admission.
+			started := make(chan struct{})
+			close(started)
 			a := &Agent{
 				conversation: conversationState{sessionID: "admission-test"},
-				lifecycle:    sessionLifecycle{rootCtx: rootCtx, runStartedFlag: true},
-				owner:        &sessionOwner{commands: make(chan runtimeCommand, 1)},
+				lifecycle:    sessionLifecycle{rootCtx: rootCtx},
+				owner:        &sessionOwner{commands: make(chan runtimeCommand, 1), started: started},
 				inbox: dedupState{
-					seenCommands: make(map[protocol.CommandID]string),
-					seenReceipts: make(map[protocol.CommandID]protocol.Receipt),
+					commands: make(map[protocol.CommandID]seenCommand),
 				},
 			}
 			cmd := protocol.NewSubmitInput("admission-command", "admission-test", "admission-input", "hello", protocol.InputFollowup)
@@ -80,8 +81,8 @@ func TestInputAdmissionSubmitCancellationAfterEnqueueIsUnknown(t *testing.T) {
 			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if len(a.inbox.seenReceipts) != 0 || len(a.inbox.seenCommands) != 0 {
-				t.Fatalf("unknown admission was cached as a definite result: %+v", a.inbox.seenReceipts)
+			if len(a.inbox.commands) != 0 {
+				t.Fatalf("unknown admission was cached as a definite result: %+v", a.inbox.commands)
 			}
 		})
 	}
@@ -174,10 +175,10 @@ func TestInputAdmissionDurableInputKeepsScheduledReceipt(t *testing.T) {
 				t.Fatalf("durable input committed %d times; want one", store.committedQueue)
 			}
 			a.mu.Lock()
-			cached, cachedBody, busy := a.inbox.seenInputs[cmd.Input.ID], a.inbox.seenInputBody[cmd.Input.ID], a.turn.busy
+			entry, busy := a.inbox.inputs[cmd.Input.ID], a.turn.busy
 			a.mu.Unlock()
-			if !reflect.DeepEqual(cached, receipt) || cachedBody == "" || busy {
-				t.Fatalf("admission identity/receipt lost or provider started: cached=%+v digest=%q busy=%v", cached, cachedBody, busy)
+			if !reflect.DeepEqual(entry.receipt, receipt) || entry.digest == "" || busy {
+				t.Fatalf("admission identity/receipt lost or provider started: cached=%+v digest=%q busy=%v", entry.receipt, entry.digest, busy)
 			}
 			if boundary == "history-read" && store.readFailures != 1 {
 				t.Fatalf("history append failure was not exercised: reads=%d", store.readFailures)
@@ -225,7 +226,7 @@ func TestInputAdmissionFailedQueueCommitRemainsRejected(t *testing.T) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.inbox.seenInputs) != 0 || len(a.conversation.durable.PendingInputViews()) != 0 {
+	if len(a.inbox.inputs) != 0 || len(a.conversation.durable.PendingInputViews()) != 0 {
 		t.Fatalf("unaccepted input was published: %+v", a.conversation.durable.PendingInputViews())
 	}
 }

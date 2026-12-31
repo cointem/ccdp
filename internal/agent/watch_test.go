@@ -399,7 +399,7 @@ func TestOwnerPublicationInboxOverflowRequiresResync(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		a.enqueueViewsLocked(protocol.Update{Type: protocol.UpdateStream, Text: "pending"})
 	}
-	if len(a.publications.pendingViews) > 256 {
+	if len(a.views.pendingViews) > 256 {
 		t.Error("publication inbox is unbounded")
 	}
 	a.mu.Unlock()
@@ -641,13 +641,13 @@ func TestHistoryTokenCacheTracksAppendRewriteAndBaseline(t *testing.T) {
 	if got := a.contextUsedTokensLocked(); got != want {
 		t.Fatalf("append=%d want=%d", got, want)
 	}
-	a.turnMemory.tokenBaseline.promptTokens = 500
-	a.turnMemory.tokenBaseline.historyLen = 1
+	a.turn.tokenBaseline.promptTokens = 500
+	a.turn.tokenBaseline.historyLen = 1
 	if got := a.contextUsedTokensLocked(); got != 500+estimateMessageTokens(second) {
 		t.Fatalf("baseline=%d", got)
 	}
 	a.conversation.durable.History = []messages.Message{{Role: messages.RoleUser, Content: "replacement"}}
-	a.turnMemory.tokenBaseline.promptTokens = 0
+	a.turn.tokenBaseline.promptTokens = 0
 	if got := a.contextUsedTokensLocked(); got != estimateMessageTokens(a.conversation.durable.History[0]) {
 		t.Fatalf("rewrite=%d", got)
 	}

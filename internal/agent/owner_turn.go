@@ -226,7 +226,7 @@ func (a *Agent) requestFallback() string {
 func (a *Agent) recordTurnNote(request turnNoteRecorded) {
 	a.mu.Lock()
 	if request.interrupted {
-		a.turnMemory.interruptNote = true
+		a.turn.interruptNote = true
 	}
 	a.mu.Unlock()
 }
@@ -355,7 +355,7 @@ func (a *Agent) installHistoryReplacement(request historyReplacementPrepared) er
 	}
 	a.mu.Lock()
 	a.conversation.recoveryHistory = nil
-	a.turnMemory.tokenBaseline.promptTokens, a.turnMemory.tokenBaseline.historyLen = 0, 0
+	a.turn.tokenBaseline.promptTokens, a.turn.tokenBaseline.historyLen = 0, 0
 	if request.compact {
 		a.lifecycle.compactFailure = nil
 	}

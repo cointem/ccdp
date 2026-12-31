@@ -33,8 +33,8 @@ func (a *Agent) changeGoal(change func(*protocol.Goal) (*protocol.Goal, error)) 
 	}
 	a.mu.Lock()
 	if old == nil || next == nil || old.ID != next.ID || (old.Status != protocol.GoalActive && next.Status == protocol.GoalActive) {
-		a.conversation.goalEmptyTurns = 0
-		a.conversation.goalExecFailureTurns = 0
+		a.goal.emptyTurns = 0
+		a.goal.execFailureTurns = 0
 	}
 	a.mu.Unlock()
 	return protocol.CloneGoal(next), nil
@@ -252,14 +252,14 @@ func (owner *Agent) admitGoalAttemptOwned(id string) bool {
 func (a *Agent) goalAccount() (goalAccountTarget, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.conversation.goalOwner != nil {
-		return a.conversation.goalOwner, a.conversation.goalOwnerID
+	if a.goal.owner != nil {
+		return a.goal.owner, a.goal.ownerID
 	}
 	if a.conversation.durable.Goal != nil && a.conversation.durable.Goal.Status == protocol.GoalActive {
 		return a, a.conversation.durable.Goal.ID
 	}
-	if a.conversation.turnGoalID != "" {
-		return a, a.conversation.turnGoalID
+	if a.goal.turnID != "" {
+		return a, a.goal.turnID
 	}
 	return nil, ""
 }
@@ -279,7 +279,7 @@ func (a *Agent) goalPrompt() string {
 func (a *Agent) recordGoalToolResults(calls []messages.ToolCall, results []tooling.Result) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.conversation.turnGoalID == "" {
+	if a.goal.turnID == "" {
 		return
 	}
 	for i, result := range results {
@@ -291,12 +291,12 @@ func (a *Agent) recordGoalToolResults(calls []messages.ToolCall, results []tooli
 			continue
 		}
 		if !result.IsError {
-			a.conversation.goalTurnSucceededTool = true
-			a.conversation.goalExecFailureTurns = 0
+			a.goal.turnSucceededTool = true
+			a.goal.execFailureTurns = 0
 			continue
 		}
 		if name == "Bash" || name == "RunCode" {
-			a.conversation.goalTurnFailedExec = true
+			a.goal.turnFailedExec = true
 		}
 	}
 }
@@ -307,23 +307,23 @@ func (a *Agent) finishGoalTurnOwned() {
 		return
 	}
 	a.mu.Lock()
-	id := a.conversation.turnGoalID
+	id := a.goal.turnID
 	started := a.turn.workStartedAt
 	outcome := a.lifecycle.lastTurn
 	stopped := a.turn.interruptFlag || a.lifecycle.closing
-	calls := a.conversation.goalTurnCalls
-	succeededTool := a.conversation.goalTurnSucceededTool
-	failedExec := a.conversation.goalTurnFailedExec
-	execFailures := a.conversation.goalExecFailureTurns
+	calls := a.goal.turnCalls
+	succeededTool := a.goal.turnSucceededTool
+	failedExec := a.goal.turnFailedExec
+	execFailures := a.goal.execFailureTurns
 	if succeededTool {
 		execFailures = 0
 	} else if failedExec && !stopped {
 		execFailures++
 	}
-	a.conversation.goalExecFailureTurns = execFailures
-	a.conversation.goalTurnSucceededTool = false
-	a.conversation.goalTurnFailedExec = false
-	a.conversation.turnGoalID = ""
+	a.goal.execFailureTurns = execFailures
+	a.goal.turnSucceededTool = false
+	a.goal.turnFailedExec = false
+	a.goal.turnID = ""
 	a.mu.Unlock()
 	if id == "" {
 		return
@@ -367,11 +367,11 @@ func (a *Agent) recordGoalResponseOwned(text string, toolCalls int) {
 		return
 	}
 	if strings.TrimSpace(text) == "" && toolCalls == 0 {
-		a.conversation.goalEmptyTurns++
+		a.goal.emptyTurns++
 	} else {
-		a.conversation.goalEmptyTurns = 0
+		a.goal.emptyTurns = 0
 	}
-	empty := a.conversation.goalEmptyTurns >= 3
+	empty := a.goal.emptyTurns >= 3
 	a.mu.Unlock()
 	if empty {
 		_, err := a.changeGoal(func(g *protocol.Goal) (*protocol.Goal, error) {
@@ -393,7 +393,7 @@ func (a *Agent) recordGoalResponseOwned(text string, toolCalls int) {
 func (a *Agent) reportStoppedGoal() {
 	a.mu.Lock()
 	g := protocol.CloneGoal(a.conversation.durable.Goal)
-	id := a.conversation.turnGoalID
+	id := a.goal.turnID
 	a.mu.Unlock()
 	if g == nil || g.ID != id || g.Status == protocol.GoalActive || g.Reason == "" {
 		return
@@ -423,8 +423,8 @@ type goalToolControl struct {
 
 func (c goalToolControl) GetGoal() (*protocol.Goal, error) {
 	var owner goalAccountTarget = c.agent
-	if c.agent.conversation.goalOwner != nil {
-		owner = c.agent.conversation.goalOwner
+	if c.agent.goal.owner != nil {
+		owner = c.agent.goal.owner
 	}
 	return owner.goalSnapshot(), nil
 }
@@ -441,7 +441,7 @@ func (c goalToolControl) createGoalOwned(objective string, budget *int64) (*prot
 	})
 	if err == nil {
 		c.agent.mu.Lock()
-		c.agent.conversation.turnGoalID = result.ID
+		c.agent.goal.turnID = result.ID
 		c.agent.mu.Unlock()
 		c.agent.publishGoal()
 	}

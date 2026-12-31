@@ -76,8 +76,8 @@ func (a *Agent) compactFailureKeyLocked() string {
 		ContextWindow:    contextWindow,
 		CompactThreshold: compactThreshold,
 		KeepAfterCompact: keepAfterCompact,
-		PromptTokens:     a.turnMemory.tokenBaseline.promptTokens,
-		BaselineLen:      a.turnMemory.tokenBaseline.historyLen,
+		PromptTokens:     a.turn.tokenBaseline.promptTokens,
+		BaselineLen:      a.turn.tokenBaseline.historyLen,
 	})
 }
 

@@ -19,7 +19,7 @@ import (
 func TestDeferredToolEventOwnsPayload(t *testing.T) {
 	a, events := newTestAgent(t, &fakeLLM{})
 	a.mu.Lock()
-	a.publications.deferToolEvents = true
+	a.views.deferToolEvents = true
 	a.mu.Unlock()
 	event := protocol.EventView{Kind: protocol.EventToolResult, TurnID: "original-turn", StepID: "original-step", Tool: &protocol.ToolView{
 		ID: "call", Name: "Read", Status: "error", Args: json.RawMessage(`{"path":"original"}`),
@@ -30,9 +30,9 @@ func TestDeferredToolEventOwnsPayload(t *testing.T) {
 	event.Tool.Args[0] = '!'
 	event.Tool.Failure.Code = "changed"
 	a.mu.Lock()
-	pending := a.publications.deferredToolEvents
-	a.publications.deferredToolEvents = nil
-	a.publications.deferToolEvents = false
+	pending := a.views.deferredToolEvents
+	a.views.deferredToolEvents = nil
+	a.views.deferToolEvents = false
 	a.mu.Unlock()
 	if len(pending) != 1 {
 		t.Fatalf("deferred events: %d", len(pending))

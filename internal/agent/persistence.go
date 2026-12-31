@@ -14,12 +14,11 @@ import (
 	"ccdp/internal/session/journal"
 )
 
-func (a *Agent) openPersistenceMode(rejectExisting bool, backend ...journal.BackendOptions) error {
+func (a *Agent) openPersistenceMode(rejectExisting bool, parentID string, backend ...journal.BackendOptions) error {
 	if a == nil || a.services.cfg == nil {
 		return errors.New("agent: persistence requires an initialized agent")
 	}
 	a.mu.Lock()
-	parentID := a.conversation.parentID
 	source := "agent"
 	if a.children.childState != nil {
 		source = a.children.childState.purpose
@@ -42,7 +41,7 @@ func (a *Agent) openPersistenceMode(rejectExisting bool, backend ...journal.Back
 	}
 	a.mu.Lock()
 	a.services.persistence = p
-	a.transcript = p.TranscriptView()
+	a.views.transcript = p.TranscriptView()
 	a.services.persistenceErr = nil
 	a.mu.Unlock()
 	return nil

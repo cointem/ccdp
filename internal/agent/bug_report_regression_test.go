@@ -263,7 +263,7 @@ func TestIdempotencyIndexesRetainDigestsNotPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := a.inbox.seenCommands[normalized.ID]; got != commandDigest || len(got) != 64 {
+	if got := a.inbox.commands[normalized.ID].digest; got != commandDigest || len(got) != 64 {
 		t.Fatalf("seen command index=%q, want canonical digest %q", got, commandDigest)
 	}
 
@@ -280,7 +280,7 @@ func TestIdempotencyIndexesRetainDigestsNotPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := a.inbox.seenInputBody[input.ID]; got != inputDigest || len(got) != 64 || strings.Contains(got, input.Text) {
+	if got := a.inbox.inputs[input.ID].digest; got != inputDigest || len(got) != 64 || strings.Contains(got, input.Text) {
 		t.Fatalf("seen input index=%q, want canonical digest %q", got, inputDigest)
 	}
 	a.mu.Lock()

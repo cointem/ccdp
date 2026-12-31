@@ -91,7 +91,7 @@ func (a *Agent) captureStepOwned() (stepRuntime, error) {
 	step.goalPrompt = a.goalPrompt()
 	step.todoPrompt = a.todoSection()
 	a.mu.Lock()
-	a.toolsTokensEstimate = prompt.EstimateToolsTokens(step.tools)
+	a.views.toolsTokensEstimate = prompt.EstimateToolsTokens(step.tools)
 	a.mu.Unlock()
 	a.settingsCommitMu.Unlock()
 	return step, nil
@@ -106,9 +106,9 @@ func (a *Agent) captureStepRuntime() (stepRuntime, *tools.Lease) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sequences.stepSeq++
-	a.conversation.stepGoalID = ""
+	a.goal.stepID = ""
 	if a.conversation.durable.Goal != nil {
-		a.conversation.stepGoalID = a.conversation.durable.Goal.ID
+		a.goal.stepID = a.conversation.durable.Goal.ID
 	}
 	var lease *tools.Lease
 	var mcpLease *mcp.StepLease
@@ -123,8 +123,8 @@ func (a *Agent) captureStepRuntime() (stepRuntime, *tools.Lease) {
 	}
 	step := stepRuntime{binding: a.modelsState.activeBinding, cfg: cloneConfig(a.services.cfg), history: messages.Clone(a.historyLocked()),
 		turn: a.sequences.turnSeq, step: a.sequences.stepSeq, settingsRev: a.sequences.settingsRev, contextRev: a.sequences.contextRev,
-		catalogVersion: a.sequences.catalogVersion, sessionID: a.conversation.sessionID, sessionStartAt: a.conversation.sessionStartAt,
-		skillStore: a.services.skills, isolated: a.children.childState != nil, modelSwitchMsg: a.conversation.modelSwitchMsg, interruptNote: a.turnMemory.interruptNote, toolLease: lease, mcpLease: mcpLease}
+		catalogVersion: a.sequences.catalogVersion, sessionID: a.conversation.sessionID, sessionStartAt: a.conversation.createdAt,
+		skillStore: a.services.skills, isolated: a.children.childState != nil, modelSwitchMsg: a.conversation.modelSwitchMsg, interruptNote: a.turn.interruptNote, toolLease: lease, mcpLease: mcpLease}
 	step.policy = a.services.sandbox.Snapshot()
 	var frozenModels *llm.ModelRegistry
 	if a.services.models != nil {
@@ -146,7 +146,7 @@ func (a *Agent) captureStepRuntime() (stepRuntime, *tools.Lease) {
 		revision:      step.settingsRev,
 	}
 	a.conversation.modelSwitchMsg = ""
-	a.turnMemory.interruptNote = false
+	a.turn.interruptNote = false
 	return step, lease
 }
 
@@ -411,8 +411,8 @@ func (a *Agent) toolDefsSnapshotFromLease(lease *tools.Lease) []llm.ToolDef {
 // incomplete calls; those are returned as errors so the model re-issues them.
 func (a *Agent) executeToolCallsForStep(calls []messages.ToolCall, step stepRuntime, res llm.StreamResult, reads []*earlyRead) ([]tooling.Result, []protocol.EventView, error) {
 	a.mu.Lock()
-	a.publications.deferToolEvents = true
-	a.publications.deferredToolEvents = nil
+	a.views.deferToolEvents = true
+	a.views.deferredToolEvents = nil
 	a.mu.Unlock()
 	journal := toolJournalContextForStep(step)
 	journal.reads = reads
@@ -436,9 +436,9 @@ func (a *Agent) executeToolCallsForStep(calls []messages.ToolCall, step stepRunt
 		results, err = a.dispatchToolsForContext(calls, journal)
 	}
 	a.mu.Lock()
-	a.publications.deferToolEvents = false
-	deferredToolEvents := append([]protocol.EventView(nil), a.publications.deferredToolEvents...)
-	a.publications.deferredToolEvents = nil
+	a.views.deferToolEvents = false
+	deferredToolEvents := append([]protocol.EventView(nil), a.views.deferredToolEvents...)
+	a.views.deferredToolEvents = nil
 	a.mu.Unlock()
 	return results, deferredToolEvents, err
 }

@@ -5,7 +5,6 @@ import (
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,58 +14,34 @@ import (
 	"ccdp/internal/protocol"
 	"ccdp/internal/sandbox"
 	"ccdp/internal/session"
-	"ccdp/internal/sessionview"
 )
 
 // Agent composes session services and the command owner. Business transitions
 // enter through typed owner messages; construction initializes these values
 // exclusively before publication. mu protects read views and producer inboxes.
 type Agent struct {
-	persistenceFault   atomic.Pointer[error]
-	publishedSnapshot  atomic.Pointer[protocol.SessionView]
-	snapshotProjection snapshotProjection
-	services           sessionServices
-	owner              *sessionOwner
-	conversation       conversationState
-	lifecycle          sessionLifecycle
-	turn               turnLifecycleData
-	decisions          approvalState
-	capabilities       capabilityState
-	discovery          toolDiscoveryData
-	modelsState        modelState
-	budget             budgetState
-	turnMemory         turnMemoryState
-	sequences          seqState
-	inbox              dedupState
-	publications       watchState
-	children           childRuntimeBindings
-
-	constructionComplete   bool   // immutable once the constructor returns
-	configuredModel        string // launch model, independent of the active selection
-	memorySessions         *memorySessionCatalog
-	memoryHistoryDone        chan struct{}
-	memoryHistoryCancel      context.CancelFunc
-	memoryHistoryAutomatic   bool
-	memoryHistoryRunning     bool
-	memoryHistoryAttempt     time.Time
-	finalization             *childFinalization // admission shares the close boundary under mu
-	streamEpoch              string
-	transcript               *sessionview.Transcript
-	views                    *sessionview.Hub // owner access only
-
+	persistenceFault  atomic.Pointer[error]
+	publishedSnapshot atomic.Pointer[protocol.SessionView]
 	// Readers observe config, catalog and policy from the same published generation.
 	settingsCommitMu sync.RWMutex
 	mu               sync.Mutex
 
-	toolUses            int
-	toolsTokensEstimate int
-	publishedCatalog    struct{ catalog, settings, tools uint64 } // owner access only
-	historyTokenCache   struct {
-		first  *messages.Message
-		prefix []int
-	}
-	trace   *os.File
-	traceMu sync.Mutex
+	services     sessionServices
+	owner        *sessionOwner
+	lifecycle    sessionLifecycle
+	turn         turnState
+	decisions    approvalState
+	capabilities capabilityState
+	discovery    toolDiscoveryData
+	modelsState  modelState
+	sequences    seqState
+	conversation conversationState
+	goal         goalState
+	inbox        dedupState
+	views        viewState
+	children     childRuntimeBindings
+	memory       memoryState
+	trace        diagnosticTrace
 }
 
 // syncHookContext keeps hook payloads aligned with the published agent state
@@ -95,7 +70,7 @@ func (a *Agent) Usage() protocol.UsageSnapshot {
 func (a *Agent) ToolUses() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.toolUses
+	return a.conversation.toolUses
 }
 
 // SessionID returns the session identifier.
@@ -133,11 +108,17 @@ func newSessionID() string {
 }
 
 func (a *Agent) ensureRun() {
+	if a.owner != nil && a.owner.started != nil {
+		select {
+		case <-a.owner.started:
+			return
+		default:
+		}
+	}
 	a.mu.Lock()
-	started := a.lifecycle.runStartedFlag
 	closed := a.lifecycle.closed || a.lifecycle.closing
 	a.mu.Unlock()
-	if !started && !closed {
+	if !closed {
 		go a.Run()
 	}
 }
@@ -193,8 +174,8 @@ func (a *Agent) closeAsync() {
 	<-ready
 	a.lifecycle.turnWG.Wait()
 	a.lifecycle.operationWG.Wait()
-	if a.memoryHistoryDone != nil {
-		<-a.memoryHistoryDone
+	if a.memory.historyDone != nil {
+		<-a.memory.historyDone
 	}
 	// Every worker enqueues completion before releasing its reservation. A
 	// second FIFO barrier drains those messages, including terminal publication,

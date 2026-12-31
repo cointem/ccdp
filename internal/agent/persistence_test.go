@@ -430,9 +430,9 @@ func TestAgentPendingAndDeliveredInputsSurviveRestartWithoutRerun(t *testing.T) 
 		resumed.Close()
 	}()
 	resumed.mu.Lock()
-	if resumed.turn.busy || len(resumed.conversation.durable.PendingInputViews()) != 1 || len(resumed.inbox.seenInputs) != 2 {
+	if resumed.turn.busy || len(resumed.conversation.durable.PendingInputViews()) != 1 || len(resumed.inbox.inputs) != 2 {
 		resumed.mu.Unlock()
-		t.Fatalf("resumed runtime state busy=%v pending=%v seen=%d", resumed.turn.busy, resumed.conversation.durable.PendingInputViews(), len(resumed.inbox.seenInputs))
+		t.Fatalf("resumed runtime state busy=%v pending=%v seen=%d", resumed.turn.busy, resumed.conversation.durable.PendingInputViews(), len(resumed.inbox.inputs))
 	}
 	resumed.mu.Unlock()
 	before := len(resumed.conversation.durable.PendingInputViews())

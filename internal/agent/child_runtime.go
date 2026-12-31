@@ -80,8 +80,6 @@ type childRuntimeState struct {
 	purpose           string
 	nonInteractive    bool
 	allowed           map[string]bool
-	parentSession     string
-	perms             *permissions.Manager
 	access            *childAccessCoordinator
 }
 
@@ -282,8 +280,8 @@ func ChildToolGate(a *Agent, tc messages.ToolCall, tool tools.Tool) (bool, strin
 		return false, ""
 	}
 	s := a.children.childState
-	if s.nonInteractive && s.perms != nil {
-		decision, reason := s.perms.Check(tc.Name, tc.Arguments, toolKind(tool))
+	if s.nonInteractive && a.services.perms != nil {
+		decision, reason := a.services.perms.Check(tc.Name, tc.Arguments, toolKind(tool))
 		if decision == permissions.DecisionAsk {
 			if reason == "" {
 				reason = "permission requires approval"

@@ -369,7 +369,7 @@ func TestCodeModeArgumentPermissionKeepsBinding(t *testing.T) {
 	})
 	a.children.childState = &childRuntimeState{
 		purpose: childPurposeTask, nonInteractive: true,
-		allowed: map[string]bool{"Write": true}, perms: a.services.perms,
+		allowed: map[string]bool{"Write": true},
 	}
 	lease := a.services.registry.Acquire()
 	jc := toolJournalContextForStep(testToolStep(t, a))

@@ -200,7 +200,7 @@ func (a *Agent) reloadUserPreferences(cmd protocol.Command) protocol.Receipt {
 	a.services.cfg.ApplyUserPreferences(projectPrefs, updateMode)
 	a.services.cfg.ReasoningEffort, a.services.baseCfg.ReasoningEffort = cfg.ReasoningEffort, cfg.ReasoningEffort
 	a.applyBindingLocked(binding)
-	a.configuredModel, a.modelsState.fallbackBinding = saved.Model, fallback
+	a.modelsState.configuredModel, a.modelsState.fallbackBinding = saved.Model, fallback
 	a.sequences.settingsRev = nextRevision
 	a.mu.Unlock()
 	binding.register(a.services.models, cfg)
@@ -241,11 +241,8 @@ func (a *Agent) reloadSettingsContext(ctx context.Context, workspace string) err
 func (a *Agent) TrustProject() error {
 	a.mu.Lock()
 	workspace := a.services.cfg.Workspace
-	store := a.services.trustStore
+	store := a.trustStoreLocked()
 	a.mu.Unlock()
-	if store == nil {
-		store = config.DefaultTrustStore()
-	}
 	project, err := config.LoadProjectSettings(workspace)
 	if err != nil {
 		return err
@@ -271,11 +268,8 @@ func (a *Agent) trustProjectContext(ctx context.Context, revoke bool) error {
 	}
 	a.mu.Lock()
 	workspace := a.services.cfg.Workspace
-	store := a.services.trustStore
+	store := a.trustStoreLocked()
 	a.mu.Unlock()
-	if store == nil {
-		store = config.DefaultTrustStore()
-	}
 	project, err := config.LoadProjectSettings(workspace)
 	if err != nil {
 		return err

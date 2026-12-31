@@ -37,9 +37,9 @@ func (a *Agent) rejectBeforeAdmission(cmd protocol.Command, code protocol.ErrorC
 		return receipt
 	}
 	a.mu.Lock()
-	if prior, ok := a.inbox.seenReceipts[cmd.ID]; ok && a.inbox.seenCommands[cmd.ID] == digest {
+	if prior, ok := a.inbox.commands[cmd.ID]; ok && prior.hasReceipt && prior.digest == digest {
 		a.mu.Unlock()
-		return prior
+		return prior.receipt
 	}
 	for _, pending := range a.owner.rejections {
 		if pending.receipt.CommandID == cmd.ID && pending.digest == digest {
@@ -69,12 +69,15 @@ func (a *Agent) drainRejectedCommands() {
 	a.owner.rejections = nil
 	for _, row := range pending {
 		id := row.receipt.CommandID
-		if prior, ok := a.inbox.seenCommands[id]; ok && prior != row.digest {
+		entry, exists := a.inbox.commands[id]
+		if exists && entry.digest != row.digest {
 			continue
 		}
-		if _, ok := a.inbox.seenReceipts[id]; !ok {
-			a.inbox.seenCommands[id] = row.digest
-			a.inbox.seenReceipts[id] = row.receipt
+		if !entry.hasReceipt {
+			if a.inbox.commands == nil {
+				a.inbox.commands = make(map[protocol.CommandID]seenCommand)
+			}
+			a.inbox.commands[id] = seenCommand{digest: row.digest, receipt: row.receipt, hasReceipt: true}
 		}
 	}
 }
@@ -95,7 +98,7 @@ func (a *Agent) captureCommandCancellation(cmd protocol.Command) (*uint64, conte
 		a.owner.cancellationSignals = make(map[protocol.CommandID]uint64)
 	}
 	a.owner.cancellationSignals[cmd.ID] = seq
-	if _, seen := a.inbox.seenCommands[cmd.ID]; seen || cmd.ExpectedRevision != 0 {
+	if entry, seen := a.inbox.commands[cmd.ID]; (seen && entry.digest != "") || cmd.ExpectedRevision != 0 {
 		return &seq, nil
 	}
 	return &seq, a.turn.turnCancel
@@ -132,15 +135,15 @@ func (a *Agent) applySubmitInput(cmd protocol.Command) protocol.Receipt {
 	// share one Agent projection barrier. Turn settlement cannot observe a
 	// half-admitted input or overwrite the just-committed history cache.
 	a.mu.Lock()
-	if old, ok := a.inbox.seenInputs[inputID]; ok {
-		prior := a.inbox.seenInputBody[inputID]
-		if prior != inputDigest {
+	if old, ok := a.inbox.inputs[inputID]; ok {
+		if old.digest != inputDigest {
 			a.mu.Unlock()
 			return a.rejectedReceipt(cmd, protocol.ErrorInvalidCommand, "input id was already used for different text or strategy")
 		}
 		a.mu.Unlock()
-		old.CommandID = cmd.ID
-		return old
+		receipt := old.receipt
+		receipt.CommandID = cmd.ID
+		return receipt
 	}
 	turnSeq := a.sequences.turnSeq
 	closing := a.lifecycle.closing || a.lifecycle.closed
@@ -252,8 +255,10 @@ func (a *Agent) applySubmitInput(cmd protocol.Command) protocol.Receipt {
 // input so a resumed retry of the same input id is deduplicated.
 func (a *Agent) rememberSeenInput(inputID protocol.InputID, inputDigest string, r protocol.Receipt) {
 	a.mu.Lock()
-	a.inbox.seenInputs[inputID] = r
-	a.inbox.seenInputBody[inputID] = inputDigest
+	if a.inbox.inputs == nil {
+		a.inbox.inputs = make(map[protocol.InputID]seenInput)
+	}
+	a.inbox.inputs[inputID] = seenInput{digest: inputDigest, receipt: r}
 	a.mu.Unlock()
 }
 
@@ -323,7 +328,7 @@ func (sessionClosingPrepared) ownerControlMessage() {}
 
 func (a *Agent) commitSessionClosing(outcome string) error {
 	a.mu.Lock()
-	pending := a.finalization
+	pending := a.children.finalization
 	a.mu.Unlock()
 	var err error
 	if pending != nil {

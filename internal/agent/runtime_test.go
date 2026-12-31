@@ -52,8 +52,8 @@ func TestEstimateTokensUsesRealBaseline(t *testing.T) {
 	ag.mu.Lock()
 	ag.conversation.durable.History = append(ag.conversation.durable.History, messages.Message{Role: messages.RoleUser, Content: "q"})
 	anchored := len(ag.conversation.durable.History)
-	ag.turnMemory.tokenBaseline.promptTokens = 10000
-	ag.turnMemory.tokenBaseline.historyLen = anchored
+	ag.turn.tokenBaseline.promptTokens = 10000
+	ag.turn.tokenBaseline.historyLen = anchored
 	ag.mu.Unlock()
 
 	if got := ag.estimateTokens(); got < 10000 {
@@ -68,8 +68,8 @@ func TestEstimateTokensUsesRealBaseline(t *testing.T) {
 
 	// A history rewrite (compaction) invalidates the anchor.
 	ag.mu.Lock()
-	ag.turnMemory.tokenBaseline.promptTokens = 0
-	ag.turnMemory.tokenBaseline.historyLen = 0
+	ag.turn.tokenBaseline.promptTokens = 0
+	ag.turn.tokenBaseline.historyLen = 0
 	ag.mu.Unlock()
 	if got := ag.estimateTokens(); got >= 10000 {
 		t.Errorf("invalidated baseline should fall back to estimation, got %d", got)
@@ -80,7 +80,7 @@ func TestEstimateTokensUsesRealBaseline(t *testing.T) {
 func TestInterruptNoteInjectedOnce(t *testing.T) {
 	ag := newRuntimeAgent(t)
 	ag.mu.Lock()
-	ag.turnMemory.interruptNote = true
+	ag.turn.interruptNote = true
 	ag.mu.Unlock()
 	first := ag.beginStep()
 	ag.releaseStepContext(first)
@@ -565,7 +565,7 @@ func TestReloadSettingsRevokesRemovedProjectRulesAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	ag.mu.Lock()
-	ag.services.trustStore = trust
+	ag.services.cfg.TrustStore = trust
 	ag.mu.Unlock()
 	reloadSettingsForTest(t, ag)
 	if decision, _ := ag.services.perms.Check("Bash", map[string]any{"command": "make build"}, permissions.KindShell); decision != permissions.DecisionAllow {

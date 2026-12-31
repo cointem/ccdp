@@ -47,7 +47,6 @@ func newSessionOwner() *sessionOwner {
 func (a *Agent) Run() {
 	a.owner.once.Do(func() {
 		a.mu.Lock()
-		a.lifecycle.runStartedFlag = true
 		a.refreshSnapshotLocked()
 		a.mu.Unlock()
 		close(a.owner.started)
@@ -229,7 +228,7 @@ func (a *Agent) handleOwnerControl(message ownerControl, preparing bool) {
 		a.drainViews()
 	case streamsReady:
 		a.mu.Lock()
-		if a.publications.streamTimerGeneration == message.generation {
+		if a.views.streamTimerGeneration == message.generation {
 			a.flushStreamsLocked()
 		}
 		a.mu.Unlock()
@@ -289,7 +288,7 @@ func (a *Agent) beginCloseOwned() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.lifecycle.closing = true
-	if a.finalization != nil && !a.turn.busy {
+	if a.children.finalization != nil && !a.turn.busy {
 		a.lifecycle.phase = protocol.PhaseFinalizing
 	} else {
 		a.lifecycle.phase = protocol.PhaseStopping

@@ -29,13 +29,13 @@ func (a *Agent) dispatchCommandForTurn(cmd protocol.Command, owned bool, cancell
 		return a.rejectedReceipt(normalized, protocol.ErrorInvalidCommand, "encode command identity: "+err.Error())
 	}
 	a.mu.Lock()
-	if old, ok := a.inbox.seenReceipts[normalized.ID]; ok {
-		if prior, exists := a.inbox.seenCommands[normalized.ID]; exists && prior != digest {
+	if entry, ok := a.inbox.commands[normalized.ID]; ok && entry.hasReceipt {
+		if entry.digest != "" && entry.digest != digest {
 			a.mu.Unlock()
 			return a.rejectedReceipt(normalized, protocol.ErrorInvalidCommand, "command id was already used for a different command")
 		}
 		a.mu.Unlock()
-		return old
+		return entry.receipt
 	}
 	if normalized.SessionID != protocol.SessionID(a.conversation.sessionID) {
 		a.mu.Unlock()
@@ -69,7 +69,12 @@ func (a *Agent) dispatchCommandForTurn(cmd protocol.Command, owned bool, cancell
 		a.mu.Unlock()
 		return a.rejectedReceipt(normalized, protocol.ErrorStaleRevision, fmt.Sprintf("expected revision %d, current %d", normalized.ExpectedRevision, current.LogSeq))
 	}
-	a.inbox.seenCommands[normalized.ID] = digest
+	if a.inbox.commands == nil {
+		a.inbox.commands = make(map[protocol.CommandID]seenCommand)
+	}
+	entry := a.inbox.commands[normalized.ID]
+	entry.digest = digest
+	a.inbox.commands[normalized.ID] = entry
 	a.mu.Unlock()
 
 	if cancellationTurn != nil && *cancellationTurn != a.currentTurnSeq() {
@@ -163,8 +168,8 @@ func (a *Agent) clearHistoryCommand(cmd protocol.Command) error {
 	}
 	a.mu.Lock()
 	a.conversation.recoveryHistory = nil
-	a.turnMemory.tokenBaseline.promptTokens = 0
-	a.turnMemory.tokenBaseline.historyLen = 0
+	a.turn.tokenBaseline.promptTokens = 0
+	a.turn.tokenBaseline.historyLen = 0
 	a.mu.Unlock()
 	a.emit(protocol.EventView{Kind: protocol.EventStateChanged})
 	a.emitStatus("history cleared")
@@ -189,8 +194,8 @@ func (a *Agent) rewindMessagesCommand(cmd protocol.Command) error {
 	}
 	a.mu.Lock()
 	a.conversation.recoveryHistory = nil
-	a.turnMemory.tokenBaseline.promptTokens = 0
-	a.turnMemory.tokenBaseline.historyLen = 0
+	a.turn.tokenBaseline.promptTokens = 0
+	a.turn.tokenBaseline.historyLen = 0
 	a.mu.Unlock()
 	a.emit(protocol.EventView{Kind: protocol.EventStateChanged, Text: fmt.Sprintf("rewound to message %d", n)})
 	a.publishState()

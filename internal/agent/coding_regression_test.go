@@ -155,7 +155,7 @@ func TestReviewStageProgressDoesNotReplaceMainStatus(t *testing.T) {
 	if label != "main task" {
 		t.Fatal("overwrote main task status")
 	}
-	transcriptItems, _ := a.transcript.Snapshot()
+	transcriptItems, _ := a.views.transcript.Snapshot()
 	// The same snapshot projection used by watch reconnects contains progress.
 	found := false
 	for _, item := range transcriptItems {

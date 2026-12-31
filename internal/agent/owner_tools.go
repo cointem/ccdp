@@ -54,7 +54,7 @@ func (a *Agent) acceptToolStart(request toolStartRequested) error {
 		return err
 	}
 	a.mu.Lock()
-	a.toolUses++
+	a.conversation.toolUses++
 	a.mu.Unlock()
 	return nil
 }
@@ -118,7 +118,7 @@ type toolProjectionResult struct {
 
 func (a *Agent) projectToolsOwned(request toolProjectionRequested) toolProjectionResult {
 	a.mu.Lock()
-	used := a.budget.outputBudget
+	used := a.turn.outputBudget
 	perResultLimit := a.services.cfg.MaxResultSizeBytes
 	a.mu.Unlock()
 	if request.journal.config != nil {
@@ -200,7 +200,7 @@ func (a *Agent) projectToolsOwned(request toolProjectionRequested) toolProjectio
 		}
 	}
 	a.mu.Lock()
-	a.budget.outputBudget = int(budget.Used)
+	a.turn.outputBudget = int(budget.Used)
 	a.mu.Unlock()
 	return toolProjectionResult{results: results, budget: budget}
 }
@@ -259,10 +259,10 @@ func (guardianSlotRequested) ownerControlMessage() {}
 func (a *Agent) takeGuardianSlotOwned() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.turnMemory.guardianUses >= 3 {
+	if a.turn.guardianUses >= 3 {
 		return false
 	}
-	a.turnMemory.guardianUses++
+	a.turn.guardianUses++
 	return true
 }
 func (a *Agent) takeGuardianSlot() bool {
@@ -366,7 +366,7 @@ type hookFinishedPrepared struct {
 func (hookFinishedPrepared) ownerControlMessage() {}
 
 func (a *Agent) admitHook(invocation hookInvocation) error {
-	if !a.constructionComplete {
+	if !a.lifecycle.constructionComplete {
 		return a.commitHookStart(invocation)
 	}
 	a.ensureRun()
@@ -398,7 +398,7 @@ func (a *Agent) commitHookStart(invocation hookInvocation) error {
 }
 func (a *Agent) settleHook(invocation hookInvocation, fact session.HookFinished) error {
 	request := hookFinishedPrepared{invocation: invocation, fact: fact, result: make(chan error, 1)}
-	if !a.constructionComplete {
+	if !a.lifecycle.constructionComplete {
 		return a.commitHookResult(request)
 	}
 	a.ensureRun()

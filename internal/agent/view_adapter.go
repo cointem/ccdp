@@ -96,7 +96,7 @@ func (a *Agent) stateLocked() protocol.SessionState {
 	view.MessagesTokens = messages
 	view.ToolsTokens = tools
 	view.SystemTokens = max(0, used-messages-tools)
-	view.Transcript, view.TranscriptMore, view.TranscriptPrompt = a.transcript.SnapshotWithPrompt()
+	view.Transcript, view.TranscriptMore, view.TranscriptPrompt = a.views.transcript.SnapshotWithPrompt()
 	return view
 }
 
@@ -124,7 +124,7 @@ func (a *Agent) historyTokenPrefixLocked() []int {
 	if len(a.historyLocked()) > 0 {
 		first = &a.historyLocked()[0]
 	}
-	cache := &a.historyTokenCache
+	cache := &a.views.historyTokenCache
 	if cache.first != first || len(cache.prefix) > len(a.historyLocked())+1 {
 		cache.first, cache.prefix = first, []int{0}
 	}
@@ -140,7 +140,7 @@ func (a *Agent) historyTokenPrefixLocked() []int {
 func (a *Agent) contextUsedTokensLocked() int {
 	prefix := a.historyTokenPrefixLocked()
 	total := prefix[len(prefix)-1]
-	base, baseLen := a.turnMemory.tokenBaseline.promptTokens, a.turnMemory.tokenBaseline.historyLen
+	base, baseLen := a.turn.tokenBaseline.promptTokens, a.turn.tokenBaseline.historyLen
 	if base > 0 && baseLen >= 0 && baseLen <= len(a.historyLocked()) {
 		return base + total - prefix[baseLen]
 	}
@@ -151,7 +151,7 @@ func (a *Agent) contextTokenBreakdownLocked() (used, messageTokens, toolTokens i
 	prefix := a.historyTokenPrefixLocked()
 	used = a.contextUsedTokensLocked()
 	messageTokens = min(prefix[len(prefix)-1], used)
-	toolTokens = min(a.toolsTokensEstimate, max(0, used-messageTokens))
+	toolTokens = min(a.views.toolsTokensEstimate, max(0, used-messageTokens))
 	return used, messageTokens, toolTokens
 }
 
@@ -209,9 +209,9 @@ func (a *Agent) catalogSnapshotLocked() protocol.CatalogSnapshot {
 	}
 	// Switching the active model must not remove the configured top-level model
 	// from the picker, even when the destination is listed by another provider.
-	if a.configuredModel != "" {
-		resolved := a.services.cfg.ResolveProvider(a.configuredModel)
-		publish(resolved.ID, a.configuredModel)
+	if a.modelsState.configuredModel != "" {
+		resolved := a.services.cfg.ResolveProvider(a.modelsState.configuredModel)
+		publish(resolved.ID, a.modelsState.configuredModel)
 	}
 	if selected := a.modelsState.selected(); selected.model != "" {
 		switch {
@@ -253,13 +253,13 @@ func containsModel(models []string, want string) bool {
 // frequent state payload and only travels when settings or registered tools change.
 func (a *Agent) catalogUpdateLocked() *protocol.CatalogSnapshot {
 	toolsVersion := a.services.registry.Version()
-	prior := a.publishedCatalog
-	if prior.catalog == a.sequences.catalogVersion && prior.settings == a.sequences.settingsRev && prior.tools == toolsVersion {
+	cache := &a.views.projection
+	if cache.publishedCatalog == a.sequences.catalogVersion && cache.publishedSettings == a.sequences.settingsRev && cache.publishedTools == toolsVersion {
 		return nil
 	}
 	a.refreshCatalogLocked()
-	copy := a.snapshotProjection.catalog
-	a.publishedCatalog.catalog, a.publishedCatalog.settings, a.publishedCatalog.tools = a.sequences.catalogVersion, a.sequences.settingsRev, toolsVersion
+	copy := cache.catalog
+	cache.publishedCatalog, cache.publishedSettings, cache.publishedTools = a.sequences.catalogVersion, a.sequences.settingsRev, toolsVersion
 	return &copy
 }
 
@@ -271,6 +271,7 @@ type snapshotProjection struct {
 	history                                                       []protocol.MessageView
 	catalog                                                       protocol.CatalogSnapshot
 	catalogVersion, settingsVersion, toolsVersion, bindingVersion uint64
+	publishedCatalog, publishedSettings, publishedTools           uint64 // owner access only
 	catalogReady                                                  bool
 }
 
@@ -284,7 +285,7 @@ func messageView(m messages.Message) protocol.MessageView {
 }
 
 func (a *Agent) refreshSnapshotLocked() {
-	cache := &a.snapshotProjection
+	cache := &a.views.projection
 	var first *messages.Message
 	if len(a.historyLocked()) > 0 {
 		first = &a.historyLocked()[0]
@@ -320,7 +321,7 @@ func replyOwned[T any](a *Agent, reply chan T, value T) {
 // transcript of the last confirmed view, never read partially installed
 // business state or attach a newer journal cursor to older usage/settings.
 func (a *Agent) publishTranscriptPreviewLocked() {
-	transcript, more, prompt := a.transcript.SnapshotWithPrompt()
+	transcript, more, prompt := a.views.transcript.SnapshotWithPrompt()
 	for {
 		prior := a.publishedSnapshot.Load()
 		if prior == nil {
@@ -335,7 +336,7 @@ func (a *Agent) publishTranscriptPreviewLocked() {
 }
 
 func (a *Agent) refreshCatalogLocked() {
-	cache := &a.snapshotProjection
+	cache := &a.views.projection
 	version := a.services.registry.Version()
 	if !cache.catalogReady || cache.catalogVersion != a.sequences.catalogVersion || cache.settingsVersion != a.sequences.settingsRev || cache.toolsVersion != version || cache.bindingVersion != a.modelsState.activeBinding.version {
 		cache.catalog = a.catalogSnapshotLocked()

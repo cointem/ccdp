@@ -33,7 +33,7 @@ func TestReviewerMalformedOrExhaustedDoesNotGrantAccess(t *testing.T) {
 	}
 	a := capabilityTestAgent(t)
 	a.mu.Lock()
-	a.turnMemory.guardianUses = 3
+	a.turn.guardianUses = 3
 	a.mu.Unlock()
 	if err := a.guardianCheck(t.Context(), messages.ToolCall{Name: "Write"}); !errors.Is(err, errGuardianUnavailable) {
 		t.Fatalf("exhausted reviewer: %v", err)
@@ -157,7 +157,7 @@ func TestAutoRoutineWriteSkipsReviewerAndDeniedResourceSkipsItAgain(t *testing.T
 		t.Fatal("cached denial allowed")
 	}
 	a.mu.Lock()
-	uses := a.turnMemory.guardianUses
+	uses := a.turn.guardianUses
 	a.mu.Unlock()
 	if uses != 0 {
 		t.Fatalf("routine/cached call invoked reviewer %d times", uses)

@@ -63,7 +63,7 @@ func (a *Agent) OpenSession(id string) (*Agent, error) {
 	}
 	opened, err := resumeWithOptions(&cfg, snapshot, opts)
 	if err == nil && cfg.NoSessionPersistence {
-		opened.memorySessions = a.memorySessionCatalog()
+		opened.memory.sessions = a.memorySessionCatalog()
 	}
 	return opened, err
 }
@@ -75,7 +75,7 @@ func (a *Agent) OpenSession(id string) (*Agent, error) {
 func (a *Agent) Lineage() (parentID string, branchPoint int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.conversation.parentID, a.conversation.branchPoint
+	return a.conversation.durable.ParentID, a.conversation.durable.BranchPoint
 }
 
 // branchSummarySystem is the summarization prompt for an abandoned branch:

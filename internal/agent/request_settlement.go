@@ -195,8 +195,8 @@ func (a *Agent) settleRequestCompleted(completed requestCompleted) (requestSettl
 	// path established. Guardian/sub-agent callers can retain their separate
 	// history baseline by using their own purpose.
 	if callErr == nil && (manifest.Purpose == "main" || manifest.Purpose == "chat" || manifest.Purpose == "completion" || manifest.Purpose == "task" || manifest.Purpose == "guardian") {
-		a.turnMemory.tokenBaseline.promptTokens = inputTokens
-		a.turnMemory.tokenBaseline.historyLen = attempt.historyLen
+		a.turn.tokenBaseline.promptTokens = inputTokens
+		a.turn.tokenBaseline.historyLen = attempt.historyLen
 	}
 	a.mu.Unlock()
 	// Publish the committed projection before returning to the worker, which

@@ -391,7 +391,7 @@ func (a *Agent) publishReviewItem(id protocol.CommandID, item protocol.Transcrip
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.flushStreamsLocked()
-	a.transcript.Put(item)
+	a.views.transcript.Put(item)
 	a.publishViewLocked(protocol.EventView{Kind: protocol.EventOperationProgress, SessionID: protocol.SessionID(a.SessionID()), Transcript: &item})
 }
 

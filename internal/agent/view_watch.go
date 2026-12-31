@@ -43,20 +43,20 @@ func (viewsClosed) ownerControlMessage() {}
 // Hub state and channels belong exclusively to the session owner. Producers
 // freeze updates under mu; the same boundary captures initial watch snapshots.
 func (a *Agent) viewHubOwned() *sessionview.Hub {
-	if a.views == nil {
-		a.views = sessionview.NewHub(a.streamEpoch, a.removeSubscription)
+	if a.views.hub == nil {
+		a.views.hub = sessionview.NewHub(nextRuntimeID("stream"), a.removeSubscription)
 	}
-	return a.views
+	return a.views.hub
 }
 
 func (a *Agent) enqueueViewsLocked(updates ...protocol.Update) {
 	// constructor-only test fixtures have no observers
 	for _, update := range updates {
-		if len(a.publications.pendingViews) >= 256 || a.publications.publicationsLost {
-			a.publications.pendingViews = []protocol.Update{{Type: protocol.UpdateResyncRequired, Cursor: update.Cursor, Revision: update.Revision}}
-			a.publications.publicationsLost = true
+		if len(a.views.pendingViews) >= 256 || a.views.publicationsLost {
+			a.views.pendingViews = []protocol.Update{{Type: protocol.UpdateResyncRequired, Cursor: update.Cursor, Revision: update.Revision}}
+			a.views.publicationsLost = true
 		} else {
-			a.publications.pendingViews = append(a.publications.pendingViews, update)
+			a.views.pendingViews = append(a.views.pendingViews, update)
 		}
 	}
 	select {
@@ -67,9 +67,9 @@ func (a *Agent) enqueueViewsLocked(updates ...protocol.Update) {
 
 func (a *Agent) takeViewsLocked() []protocol.Update {
 	a.queueStateOwnedLocked()
-	pending := a.publications.pendingViews
-	a.publications.pendingViews = nil
-	a.publications.publicationsLost = false
+	pending := a.views.pendingViews
+	a.views.pendingViews = nil
+	a.views.publicationsLost = false
 	return pending
 }
 func (a *Agent) publishOwnedViews(updates []protocol.Update) {
@@ -183,15 +183,15 @@ func (a *Agent) publishState() {
 	defer a.mu.Unlock()
 	// Workers request publication; only the owner builds the business-state
 	// view after completing its current durable transition.
-	a.publications.statePending = true
+	a.views.statePending = true
 	a.enqueueViewsLocked()
 }
 
 func (a *Agent) queueStateOwnedLocked() {
-	if !a.publications.statePending {
+	if !a.views.statePending {
 		return
 	}
-	a.publications.statePending = false
+	a.views.statePending = false
 	a.flushStreamsLocked()
 	view := a.stateLocked()
 	rev := view.Revision
@@ -278,20 +278,20 @@ func (a *Agent) publishEvent(view protocol.EventView) {
 	if !streaming {
 		a.flushStreamsLocked()
 	}
-	a.transcript.Event(view)
+	a.views.transcript.Event(view)
 	if !streaming {
 		a.publishViewLocked(view)
 		return
 	}
-	delay := a.publications.streamQueue.Add(view, time.Now())
+	delay := a.views.streamQueue.Add(view, time.Now())
 	if delay <= 0 {
 		a.flushStreamsLocked()
 		return
 	}
-	if a.publications.streamTimer == nil {
-		a.publications.streamTimerGeneration++
-		generation := a.publications.streamTimerGeneration
-		a.publications.streamTimer = time.AfterFunc(delay, func() {
+	if a.views.streamTimer == nil {
+		a.views.streamTimerGeneration++
+		generation := a.views.streamTimerGeneration
+		a.views.streamTimer = time.AfterFunc(delay, func() {
 			select {
 			case a.owner.control <- streamsReady{generation: generation}:
 			case <-a.owner.done:
@@ -304,7 +304,7 @@ func (a *Agent) publishEvent(view protocol.EventView) {
 func (a *Agent) publishViewLocked(view protocol.EventView) {
 	rev := a.revisionLocked()
 	if view.Transcript == nil {
-		view.Transcript = a.transcript.EventItem(view)
+		view.Transcript = a.views.transcript.EventItem(view)
 	}
 	if view.Transcript == nil && (view.Kind == protocol.EventReasoning || view.Kind == protocol.EventStream && view.Text != "" || view.Kind == protocol.EventToolProgress) {
 		// A durable commit already replaced this live item. The final snapshot
@@ -316,11 +316,11 @@ func (a *Agent) publishViewLocked(view protocol.EventView) {
 }
 
 func (a *Agent) flushStreamsLocked() {
-	if a.publications.streamTimer != nil {
-		a.publications.streamTimer.Stop()
-		a.publications.streamTimer = nil
+	if a.views.streamTimer != nil {
+		a.views.streamTimer.Stop()
+		a.views.streamTimer = nil
 	}
-	pending, lost := a.publications.streamQueue.Drain(time.Now())
+	pending, lost := a.views.streamQueue.Drain(time.Now())
 	if len(pending) > 0 {
 		a.publishTranscriptPreviewLocked()
 	}

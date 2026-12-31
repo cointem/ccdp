@@ -40,7 +40,7 @@ func (a *Agent) prepareGoalAccountingLocked(manifest session.RequestManifest, at
 func (a *Agent) applyGoalAccounting(fact session.GoalChanged) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.conversation.goalTurnCalls++
+	a.goal.turnCalls++
 }
 
 // Child attempts have their durable completion in another session log. The

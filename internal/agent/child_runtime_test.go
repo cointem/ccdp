@@ -548,11 +548,13 @@ func TestPreparedChildRequestRetainsFrozenWire(t *testing.T) {
 }
 
 func TestChildToolGateHardPolicies(t *testing.T) {
-	guardian := &Agent{children: childRuntimeBindings{childState: &childRuntimeState{
-		purpose:        childPurposeGuardian,
-		nonInteractive: true,
-		perms:          permissions.NewManager(permissions.ModeAuto, permissions.Policy{}),
-	}}}
+	guardian := &Agent{
+		services: sessionServices{perms: permissions.NewManager(permissions.ModeAuto, permissions.Policy{})},
+		children: childRuntimeBindings{childState: &childRuntimeState{
+			purpose:        childPurposeGuardian,
+			nonInteractive: true,
+		}},
+	}
 	for _, name := range []string{"Write", "Edit", "Bash", "WebFetch", "SpawnAgent", "EnterPlanMode", "ExitPlanMode", "unknown"} {
 		if denied, reason := ChildToolGate(guardian, messages.ToolCall{Name: name}, nil); !denied || reason == "" {
 			t.Fatalf("guardian tool %q escaped hard gate: denied=%v reason=%q", name, denied, reason)
@@ -562,11 +564,13 @@ func TestChildToolGateHardPolicies(t *testing.T) {
 		t.Fatalf("guardian read unexpectedly denied: %q", reason)
 	}
 
-	task := &Agent{children: childRuntimeBindings{childState: &childRuntimeState{
-		purpose:        childPurposeTask,
-		nonInteractive: true,
-		perms:          permissions.NewManager(permissions.ModeManual, permissions.Policy{}),
-	}}}
+	task := &Agent{
+		services: sessionServices{perms: permissions.NewManager(permissions.ModeManual, permissions.Policy{})},
+		children: childRuntimeBindings{childState: &childRuntimeState{
+			purpose:        childPurposeTask,
+			nonInteractive: true,
+		}},
+	}
 	if denied, reason := ChildToolGate(task, messages.ToolCall{Name: "SpawnAgent"}, tools.NewAgentTool("SpawnAgent")); !denied || reason == "" {
 		t.Fatalf("nested delegation escaped hard gate: denied=%v reason=%q", denied, reason)
 	}
@@ -654,14 +658,16 @@ func (t joinChildTestTool) Execute(ctx *tools.Context, args map[string]any) (too
 }
 
 func TestChildToolEligibilityPreservesArgumentScopedTools(t *testing.T) {
-	child := &Agent{children: childRuntimeBindings{childState: &childRuntimeState{
-		purpose:        childPurposeTask,
-		nonInteractive: true,
-		allowed:        map[string]bool{"Write": true},
-		perms: permissions.NewManager(permissions.ModeManual, permissions.Policy{
+	child := &Agent{
+		services: sessionServices{perms: permissions.NewManager(permissions.ModeManual, permissions.Policy{
 			AlwaysAllow: []string{"Write:result.txt"},
-		}),
-	}}}
+		})},
+		children: childRuntimeBindings{childState: &childRuntimeState{
+			purpose:        childPurposeTask,
+			nonInteractive: true,
+			allowed:        map[string]bool{"Write": true},
+		}},
+	}
 	write := tools.NewWriteTool()
 	if denied, reason := childToolEligibility(child, "Write", write); denied {
 		t.Fatalf("argument-scoped tool excluded from catalog: %s", reason)

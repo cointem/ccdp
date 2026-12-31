@@ -22,13 +22,13 @@ func (a *Agent) extractMemoryHistory(ctx context.Context, cfg config.Config, sou
 
 func (a *Agent) extractMemoryHistoryMode(ctx context.Context, cfg config.Config, sourceID string, auto bool) (string, error) {
 	a.mu.Lock()
-	if a.memoryHistoryRunning {
+	if a.memory.historyRunning {
 		a.mu.Unlock()
 		return "Memory history extraction is already running.", nil
 	}
-	a.memoryHistoryRunning = true
+	a.memory.historyRunning = true
 	a.mu.Unlock()
-	defer func() { a.mu.Lock(); a.memoryHistoryRunning = false; a.mu.Unlock() }()
+	defer func() { a.mu.Lock(); a.memory.historyRunning = false; a.mu.Unlock() }()
 	if !cfg.EnableProjectMemory || cfg.MemoryReadOnly || cfg.NoSessionPersistence {
 		return "", errors.New("history extraction requires writable persistent memory")
 	}
@@ -104,13 +104,13 @@ func (a *Agent) extractMemoryHistoryMode(ctx context.Context, cfg config.Config,
 	a.mu.Unlock()
 	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	a.mu.Lock()
-	a.memoryHistoryCancel, a.memoryHistoryAutomatic = cancel, auto
+	a.memory.historyCancel, a.memory.historyAutomatic = cancel, auto
 	if a.services.cfg.Workspace != cfg.Workspace || a.services.cfg.ProjectMemoryDir != cfg.ProjectMemoryDir {
 		cancel()
 	}
 	a.cancelDisabledMemoryHistoryLocked()
 	a.mu.Unlock()
-	defer func() { cancel(); a.mu.Lock(); a.memoryHistoryCancel = nil; a.mu.Unlock() }()
+	defer func() { cancel(); a.mu.Lock(); a.memory.historyCancel = nil; a.mu.Unlock() }()
 	if err := requestCtx.Err(); err != nil {
 		return "", err
 	}
@@ -162,13 +162,13 @@ func (a *Agent) consolidateMemory(ctx context.Context, cfg config.Config, dryRun
 
 func (a *Agent) consolidateMemoryMode(ctx context.Context, cfg config.Config, dryRun, auto bool) (string, error) {
 	a.mu.Lock()
-	if a.memoryHistoryRunning {
+	if a.memory.historyRunning {
 		a.mu.Unlock()
 		return "Memory maintenance is already running.", nil
 	}
-	a.memoryHistoryRunning = true
+	a.memory.historyRunning = true
 	a.mu.Unlock()
-	defer func() { a.mu.Lock(); a.memoryHistoryRunning = false; a.mu.Unlock() }()
+	defer func() { a.mu.Lock(); a.memory.historyRunning = false; a.mu.Unlock() }()
 	if !cfg.EnableProjectMemory || (!dryRun && (cfg.MemoryReadOnly || cfg.NoSessionPersistence)) {
 		return "", errors.New("memory consolidation requires writable persistent memory")
 	}
@@ -225,13 +225,13 @@ func (a *Agent) consolidateMemoryMode(ctx context.Context, cfg config.Config, dr
 	a.mu.Unlock()
 	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	a.mu.Lock()
-	a.memoryHistoryCancel, a.memoryHistoryAutomatic = cancel, auto
+	a.memory.historyCancel, a.memory.historyAutomatic = cancel, auto
 	if a.services.cfg.Workspace != cfg.Workspace || a.services.cfg.ProjectMemoryDir != cfg.ProjectMemoryDir {
 		cancel()
 	}
 	a.cancelDisabledMemoryHistoryLocked()
 	a.mu.Unlock()
-	defer func() { cancel(); a.mu.Lock(); a.memoryHistoryCancel = nil; a.mu.Unlock() }()
+	defer func() { cancel(); a.mu.Lock(); a.memory.historyCancel = nil; a.mu.Unlock() }()
 	if err := requestCtx.Err(); err != nil {
 		return "", err
 	}
@@ -307,9 +307,9 @@ func (a *Agent) startMemoryHistoryWorker() {
 	if a.children.childState != nil || a.services.cfg.NoSessionPersistence {
 		return
 	}
-	a.memoryHistoryDone = make(chan struct{})
+	a.memory.historyDone = make(chan struct{})
 	go func() {
-		defer close(a.memoryHistoryDone)
+		defer close(a.memory.historyDone)
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
@@ -320,13 +320,13 @@ func (a *Agent) startMemoryHistoryWorker() {
 			}
 			a.mu.Lock()
 			cfg := cloneConfig(a.services.cfg)
-			ready := cfg.EnableProjectMemory && cfg.MemoryHistory && !cfg.MemoryReadOnly && !a.turn.busy && !a.lifecycle.settling && !a.lifecycle.closing && time.Since(a.turn.workStartedAt) >= time.Minute && time.Since(a.memoryHistoryAttempt) >= 5*time.Minute
+			ready := cfg.EnableProjectMemory && cfg.MemoryHistory && !cfg.MemoryReadOnly && !a.turn.busy && !a.lifecycle.settling && !a.lifecycle.closing && time.Since(a.turn.workStartedAt) >= time.Minute && time.Since(a.memory.historyAttempt) >= 5*time.Minute
 			a.mu.Unlock()
 			if !ready {
 				continue
 			}
 			a.mu.Lock()
-			a.memoryHistoryAttempt = time.Now()
+			a.memory.historyAttempt = time.Now()
 			a.mu.Unlock()
 			_, _ = a.Submit(a.lifecycle.rootCtx, protocol.Command{Type: protocol.CommandProjectMemory, ProjectMemory: &protocol.ProjectMemoryCommand{Action: "extract-auto"}})
 			if store, err := projectMemoryStore(cfg, false); err == nil {
@@ -340,11 +340,11 @@ func (a *Agent) startMemoryHistoryWorker() {
 
 // Called with a.mu held whenever settings are installed.
 func (a *Agent) cancelDisabledMemoryHistoryLocked() {
-	if a.memoryHistoryCancel == nil {
+	if a.memory.historyCancel == nil {
 		return
 	}
 	cfg := a.services.cfg
-	if !cfg.EnableProjectMemory || cfg.MemoryReadOnly || cfg.NoSessionPersistence || a.memoryHistoryAutomatic && !cfg.MemoryHistory {
-		a.memoryHistoryCancel()
+	if !cfg.EnableProjectMemory || cfg.MemoryReadOnly || cfg.NoSessionPersistence || a.memory.historyAutomatic && !cfg.MemoryHistory {
+		a.memory.historyCancel()
 	}
 }

@@ -338,9 +338,9 @@ func (a *Agent) snapshotContextRequest() (stepRuntime, llm.CompletionRequest, er
 	a.mu.Lock()
 	step := stepRuntime{cfg: cloneConfig(a.services.cfg), binding: a.modelsState.activeBinding,
 		history: messages.Clone(a.historyLocked()), policy: a.services.sandbox.Snapshot(),
-		sessionID: a.conversation.sessionID, sessionStartAt: a.conversation.sessionStartAt,
+		sessionID: a.conversation.sessionID, sessionStartAt: a.conversation.createdAt,
 		skillStore: a.services.skills, isolated: a.children.childState != nil,
-		modelSwitchMsg: a.conversation.modelSwitchMsg, interruptNote: a.turnMemory.interruptNote}
+		modelSwitchMsg: a.conversation.modelSwitchMsg, interruptNote: a.turn.interruptNote}
 	if step.binding.model == "" {
 		step.binding.model = a.activeModelLocked()
 	}
@@ -505,7 +505,7 @@ func historyAttachmentBytes(history []messages.Message) int64 {
 func (a *Agent) estimateTokens() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	base, baseLen := a.turnMemory.tokenBaseline.promptTokens, a.turnMemory.tokenBaseline.historyLen
+	base, baseLen := a.turn.tokenBaseline.promptTokens, a.turn.tokenBaseline.historyLen
 	if base > 0 && baseLen <= len(a.historyLocked()) {
 		for _, m := range a.historyLocked()[baseLen:] {
 			base += estimateMessageTokens(m)

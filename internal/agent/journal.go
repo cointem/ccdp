@@ -237,12 +237,17 @@ func (a *Agent) restoreInputDedup() error {
 		if id == "" {
 			continue
 		}
-		a.inbox.seenInputs[id] = input.receipt(protocol.CommandID(id), protocol.SessionID(a.conversation.sessionID))
 		digest, digestErr := input.inputDigest()
 		if digestErr != nil {
 			return fmt.Errorf("encode resumed input identity: %w", digestErr)
 		}
-		a.inbox.seenInputBody[id] = digest
+		if a.inbox.inputs == nil {
+			a.inbox.inputs = make(map[protocol.InputID]seenInput)
+		}
+		a.inbox.inputs[id] = seenInput{
+			digest:  digest,
+			receipt: input.receipt(protocol.CommandID(id), protocol.SessionID(a.conversation.sessionID)),
+		}
 	}
 	return nil
 }

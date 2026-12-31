@@ -634,8 +634,8 @@ func TestM1HistoryCommandsCommitBeforeSwap(t *testing.T) {
 	// Once the writer is unavailable, the command is rejected and the live
 	// projection remains the previously confirmed A history.
 	ag.mu.Lock()
-	ag.turnMemory.tokenBaseline.promptTokens = 123
-	ag.turnMemory.tokenBaseline.historyLen = len(ag.conversation.durable.History)
+	ag.turn.tokenBaseline.promptTokens = 123
+	ag.turn.tokenBaseline.historyLen = len(ag.conversation.durable.History)
 	ag.mu.Unlock()
 	ag.closePersistence()
 	rewind := protocol.Command{ID: "rewind-failed", SessionID: sessionID, Type: protocol.CommandRewindConversation,
@@ -652,9 +652,9 @@ func TestM1HistoryCommandsCommitBeforeSwap(t *testing.T) {
 		t.Fatalf("failed rewind mutated history = %+v", view.History)
 	}
 	ag.mu.Lock()
-	if ag.turnMemory.tokenBaseline.promptTokens != 123 || ag.turnMemory.tokenBaseline.historyLen != 2 {
+	if ag.turn.tokenBaseline.promptTokens != 123 || ag.turn.tokenBaseline.historyLen != 2 {
 		ag.mu.Unlock()
-		t.Fatalf("failed rewind mutated token baseline: %+v", ag.turnMemory.tokenBaseline)
+		t.Fatalf("failed rewind mutated token baseline: %+v", ag.turn.tokenBaseline)
 	}
 	ag.mu.Unlock()
 }

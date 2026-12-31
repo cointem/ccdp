@@ -185,7 +185,7 @@ func (a *Agent) projectPendingProcessesOwned() error {
 		return nil
 	}
 	pending := a.conversation.durable.PendingProcessResults()
-	used, limit, per := a.budget.outputBudget, a.services.cfg.MaxToolOutputBytesPerTurn, a.services.cfg.MaxResultSizeBytes
+	used, limit, per := a.turn.outputBudget, a.services.cfg.MaxToolOutputBytesPerTurn, a.services.cfg.MaxResultSizeBytes
 	a.mu.Unlock()
 	fact := session.ProcessResultsProjected{Budget: session.Budget{Used: int64(used), Limit: int64(limit)}}
 	for _, p := range pending {
@@ -218,7 +218,7 @@ func (a *Agent) projectPendingProcessesOwned() error {
 		return a.toolJournalFailure(err)
 	}
 	a.mu.Lock()
-	a.budget.outputBudget = int(fact.Budget.Used)
+	a.turn.outputBudget = int(fact.Budget.Used)
 	a.mu.Unlock()
 	return nil
 }

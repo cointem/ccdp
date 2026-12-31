@@ -32,15 +32,15 @@ func (a *Agent) beginTurnLocked(label, text string) {
 	a.turn.workStartedAt = time.Now()
 	a.turn.workLabel = label
 	a.lifecycle.lastTurn = &protocol.TurnOutcome{TurnID: protocol.TurnID(fmt.Sprintf("%d", a.sequences.turnSeq)), Status: protocol.TurnRunning}
-	a.conversation.goalTurnCalls = 0
-	a.conversation.goalTurnSucceededTool = false
-	a.conversation.goalTurnFailedExec = false
-	a.conversation.turnGoalID = ""
+	a.goal.turnCalls = 0
+	a.goal.turnSucceededTool = false
+	a.goal.turnFailedExec = false
+	a.goal.turnID = ""
 	if a.conversation.durable.Goal != nil && a.conversation.durable.Goal.Status == protocol.GoalActive {
-		a.conversation.turnGoalID = a.conversation.durable.Goal.ID
+		a.goal.turnID = a.conversation.durable.Goal.ID
 	}
 	a.decisions.approvalCache = map[string]bool{}
-	a.budget.outputBudget, a.turnMemory.guardianUses = 0, 0
+	a.turn.outputBudget, a.turn.guardianUses = 0, 0
 	a.modelsState.restorePrimary()
 }
 

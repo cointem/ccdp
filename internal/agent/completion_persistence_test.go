@@ -460,10 +460,10 @@ func waitFormalCommandReceipt(t *testing.T, a *Agent, id protocol.CommandID) pro
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		a.mu.Lock()
-		receipt, ok := a.inbox.seenReceipts[id]
+		entry, ok := a.inbox.commands[id]
 		a.mu.Unlock()
-		if ok && receipt.Status != protocol.ReceiptScheduled {
-			return receipt
+		if ok && entry.hasReceipt && entry.receipt.Status != protocol.ReceiptScheduled {
+			return entry.receipt
 		}
 		time.Sleep(time.Millisecond)
 	}

@@ -161,8 +161,8 @@ func TestHistoryCommandFailureDoesNotPublishEdit(t *testing.T) {
 			cmd.SessionID = protocol.SessionID(a.SessionID())
 			before := a.History()
 			a.mu.Lock()
-			a.turnMemory.tokenBaseline.promptTokens = 123
-			a.turnMemory.tokenBaseline.historyLen = 3
+			a.turn.tokenBaseline.promptTokens = 123
+			a.turn.tokenBaseline.historyLen = 3
 			a.mu.Unlock()
 			backend := journalBackend(t, a.persistenceHandle())
 			backend.mu.Lock()
@@ -177,7 +177,7 @@ func TestHistoryCommandFailureDoesNotPublishEdit(t *testing.T) {
 				t.Fatal("completion failure committed the history edit")
 			}
 			a.mu.Lock()
-			unchanged := a.turnMemory.tokenBaseline.promptTokens == 123 && a.turnMemory.tokenBaseline.historyLen == 3
+			unchanged := a.turn.tokenBaseline.promptTokens == 123 && a.turn.tokenBaseline.historyLen == 3
 			a.mu.Unlock()
 			if !unchanged {
 				t.Fatal("failed edit cleared the token baseline")

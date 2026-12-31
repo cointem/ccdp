@@ -307,15 +307,15 @@ func (a *Agent) openTrace() {
 	if err != nil {
 		return
 	}
-	a.trace = f
+	a.trace.file = f
 }
 
 // writeTrace records the same event delivered to Watch, with a diagnostic timestamp.
 // The typed session journal remains the only replay authority.
 func (a *Agent) writeTrace(ev protocol.EventView) {
-	a.traceMu.Lock()
-	defer a.traceMu.Unlock()
-	if a.trace == nil {
+	a.trace.mu.Lock()
+	defer a.trace.mu.Unlock()
+	if a.trace.file == nil {
 		return
 	}
 	rec := struct {
@@ -326,19 +326,19 @@ func (a *Agent) writeTrace(ev protocol.EventView) {
 	if err != nil {
 		return
 	}
-	_, _ = a.trace.Write(append(b, '\n'))
+	_, _ = a.trace.file.Write(append(b, '\n'))
 }
 
 // closeTrace flushes and closes the trace file. The nil check and the close
-// both happen under traceMu so it cannot race with a running turn's
+// both happen under trace.mu so it cannot race with a running turn's
 // writeTrace (Close may be called while a turn is still streaming).
 func (a *Agent) closeTrace() {
-	a.traceMu.Lock()
-	if a.trace != nil {
-		_ = a.trace.Close()
-		a.trace = nil
+	a.trace.mu.Lock()
+	if a.trace.file != nil {
+		_ = a.trace.file.Close()
+		a.trace.file = nil
 	}
-	a.traceMu.Unlock()
+	a.trace.mu.Unlock()
 }
 
 // TracePath returns the diagnostics path; restore never reads this file.

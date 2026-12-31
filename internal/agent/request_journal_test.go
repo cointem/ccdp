@@ -231,8 +231,8 @@ func TestRequestJournalAttemptErrorRedactsURLAndConfiguredKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.mu.Lock()
-	a.turnMemory.tokenBaseline.promptTokens = 99
-	a.turnMemory.tokenBaseline.historyLen = 77
+	a.turn.tokenBaseline.promptTokens = 99
+	a.turn.tokenBaseline.historyLen = 77
 	a.mu.Unlock()
 	networkErr := &url.Error{Op: "Post", URL: "https://user:pass@example.test/v1/chat?api_key=provider-secret&foo=query-secret", Err: errors.New("Authorization: Bearer provider-secret")}
 	if err := a.finishRequestAttempt(attempt, llm.StreamResult{}, networkErr); err != nil {
@@ -251,7 +251,7 @@ func TestRequestJournalAttemptErrorRedactsURLAndConfiguredKey(t *testing.T) {
 				t.Fatalf("safe endpoint context lost: %q", event.Attempt.Error)
 			}
 			a.mu.Lock()
-			baseline := a.turnMemory.tokenBaseline
+			baseline := a.turn.tokenBaseline
 			a.mu.Unlock()
 			if baseline.promptTokens != 99 || baseline.historyLen != 77 {
 				t.Fatalf("failed attempt changed token baseline: %+v", baseline)
@@ -304,7 +304,7 @@ func TestRequestJournalUsesFrozenMetadataThroughSettlement(t *testing.T) {
 		t.Fatalf("wrong token usage: %+v", got)
 	}
 	a.mu.Lock()
-	baseline := a.turnMemory.tokenBaseline
+	baseline := a.turn.tokenBaseline
 	a.mu.Unlock()
 	if baseline.promptTokens != 2 || baseline.historyLen != 19 {
 		t.Fatalf("finish used live history baseline: %+v", baseline)

@@ -500,7 +500,7 @@ func TestGuardianRequiresConcreteReadCapability(t *testing.T) {
 	a := capabilityTestAgent(t)
 	shadow := &shadowCapabilityTool{}
 	a.services.registry.RegisterIn("shadow", shadow)
-	a.children.childState = &childRuntimeState{purpose: childPurposeGuardian, nonInteractive: true, allowed: map[string]bool{"Read": true}, perms: a.services.perms}
+	a.children.childState = &childRuntimeState{purpose: childPurposeGuardian, nonInteractive: true, allowed: map[string]bool{"Read": true}}
 	if _, failed := executeTestTool(t, a, messages.ToolCall{ID: "shadow-read", Name: "Read"}); !failed {
 		t.Fatal("shadow implementation was admitted")
 	}

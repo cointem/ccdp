@@ -330,7 +330,7 @@ func TestTranscriptLiveToolEventUsesDurableStepIdentity(t *testing.T) {
 	a.mu.Lock()
 	a.sequences.turnSeq, a.sequences.stepSeq = 1, 2
 	a.mu.Unlock()
-	a.transcript.Facts([]session.Event{session.ToolStarted{TurnID: "turn-1", StepID: "step-2", Call: session.ToolCall{CallID: "call", ToolID: "Read", Arguments: []byte(`{}`)}}})
+	a.views.transcript.Facts([]session.Event{session.ToolStarted{TurnID: "turn-1", StepID: "step-2", Call: session.ToolCall{CallID: "call", ToolID: "Read", Arguments: []byte(`{}`)}}})
 	sub, err := a.Watch(context.Background(), protocol.Cursor{})
 	if err != nil {
 		t.Fatal(err)

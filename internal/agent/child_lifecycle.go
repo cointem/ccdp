@@ -243,7 +243,7 @@ func (a *Agent) RunOutput(previous map[string]bool) string {
 func (a *Agent) RunStatus() supervision.RuntimeStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := supervision.RuntimeStatus{ToolUses: a.toolUses, Usage: a.runtimeUsageLocked()}
+	out := supervision.RuntimeStatus{ToolUses: a.conversation.toolUses, Usage: a.runtimeUsageLocked()}
 	if p := a.decisions.pendingApproval; p != nil {
 		out.Approval = protocol.CloneSessionView(protocol.SessionView{Approval: p}).Approval
 	}
@@ -311,8 +311,8 @@ func (a *Agent) FinishRun(ctx context.Context, request supervision.FinishRequest
 		return supervision.FinishResult{}, errors.New("child finalization identity mismatch")
 	}
 	a.mu.Lock()
-	if a.finalization != nil {
-		if a.finalization.digest != digest {
+	if a.children.finalization != nil {
+		if a.children.finalization.digest != digest {
 			a.mu.Unlock()
 			return supervision.FinishResult{}, errors.New("run finalization already admitted with different data")
 		}
@@ -321,14 +321,14 @@ func (a *Agent) FinishRun(ctx context.Context, request supervision.FinishRequest
 			a.mu.Unlock()
 			return supervision.FinishResult{}, errors.New("child closed before run finalization was admitted")
 		}
-		a.finalization = &childFinalization{request: frozen, digest: digest}
+		a.children.finalization = &childFinalization{request: frozen, digest: digest}
 	}
 	a.mu.Unlock()
 	err = a.CloseContext(ctx)
 	select {
 	case <-a.Done():
 		a.mu.Lock()
-		result := a.finalization.result
+		result := a.children.finalization.result
 		a.mu.Unlock()
 		copied, copyErr := result.Clone()
 		return copied, errors.Join(err, copyErr)
@@ -341,7 +341,7 @@ func (a *Agent) FinishRun(ctx context.Context, request supervision.FinishRequest
 // executor are released. Outbox publication still waits for all cleanup errors.
 func (a *Agent) captureChildResult() {
 	a.mu.Lock()
-	pending := a.finalization
+	pending := a.children.finalization
 	if pending == nil || pending.request.Capture == nil {
 		a.mu.Unlock()
 		return
@@ -356,7 +356,7 @@ func (a *Agent) captureChildResult() {
 
 func (a *Agent) finalizeChildOutbox(cleanupErr error) error {
 	a.mu.Lock()
-	pending := a.finalization
+	pending := a.children.finalization
 	a.mu.Unlock()
 	if pending == nil {
 		return nil
@@ -422,7 +422,7 @@ func (a *Agent) commitChildOutbox(prepared childOutboxPrepared) error {
 		err = errors.Join(err, readErr)
 	}
 	a.mu.Lock()
-	a.finalization.result = result
+	a.children.finalization.result = result
 	a.mu.Unlock()
 	return err
 }

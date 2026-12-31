@@ -49,7 +49,7 @@ type settingsCandidate struct {
 func (a *Agent) prepareSettingsCandidate(workspace string) (*settingsCandidate, error) {
 	a.mu.Lock()
 	base := a.services.baseCfg.Clone()
-	store := a.services.trustStore
+	store := a.trustStoreLocked()
 	active := a.modelsState.selected()
 	var models *llm.ModelRegistry
 	if a.services.models != nil {
@@ -62,9 +62,7 @@ func (a *Agent) prepareSettingsCandidate(workspace string) (*settingsCandidate, 
 		sourceSandboxRevision = oldSandbox.Snapshot().Revision
 	}
 	a.mu.Unlock()
-	if store == nil {
-		store = config.DefaultTrustStore()
-	}
+	base.TrustStore = store
 	base.Workspace = workspace
 	project, err := config.LoadProjectSettingsTrusted(workspace, store)
 	if err != nil {

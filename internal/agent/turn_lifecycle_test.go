@@ -538,7 +538,7 @@ func TestRuntimeContextPreservesRequestPrefixWithoutFileInventory(t *testing.T) 
 	if wire := fmt.Sprint(before.Messages); !strings.Contains(wire, "Permission mode:") || strings.Contains(wire, "unrequested_marker.go") {
 		t.Fatal("expected access context without workspace filenames")
 	}
-	visible, _ := a.transcript.Snapshot()
+	visible, _ := a.views.transcript.Snapshot()
 	if len(visible) != 1 || visible[0].Kind != "user" || visible[0].Text != "first query" {
 		t.Fatalf("runtime context leaked into the conversation: %+v", visible)
 	}
