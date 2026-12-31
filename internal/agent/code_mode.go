@@ -82,12 +82,7 @@ func (a *Agent) runCode(ctx context.Context, parent messages.ToolCall, jc toolJo
 func (a *Agent) codeSteerPending() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, input := range a.conversation.durable.PendingInputViews() {
-		if input.Strategy == protocol.InputSteer {
-			return true
-		}
-	}
-	return false
+	return a.hasPendingSteerLocked()
 }
 
 // Only the owner of this wait publishes execution facts. A tool that ignores

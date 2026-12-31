@@ -6,6 +6,7 @@ import (
 	"ccdp/internal/session"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type Process struct {
@@ -26,6 +27,13 @@ func (p *State) applyProcess(event session.Event) error {
 		v, ok := p.Processes[e.State.ID]
 		if !ok || v.State.Terminal() {
 			return fmt.Errorf("invalid process start: %s", e.State.ID)
+		}
+		v.State = *protocol.CloneProcessState(&e.State)
+		p.Processes[e.State.ID] = v
+	case *session.ProcessBackgrounded:
+		v, ok := p.Processes[e.State.ID]
+		if !ok || v.State.Terminal() {
+			return fmt.Errorf("invalid process background: %s", e.State.ID)
 		}
 		v.State = *protocol.CloneProcessState(&e.State)
 		p.Processes[e.State.ID] = v
@@ -95,6 +103,46 @@ func (p *State) PendingProcessResults() []protocol.ProcessOutput {
 		out = append(out, *protocol.CloneProcessOutput(&v.State.ProcessOutput))
 	}
 	return out
+}
+
+// ActiveBackgroundProcesses returns non-terminal, non-released background
+// processes in durable start order for UI display.
+func (p *State) ActiveBackgroundProcesses() []protocol.ProcessState {
+	if p == nil || len(p.ProcessOrder) == 0 {
+		return nil
+	}
+	var out []protocol.ProcessState
+	for _, id := range p.ProcessOrder {
+		v, ok := p.Processes[id]
+		if !ok || v.State.Released || v.State.Terminal() || !v.State.Background {
+			continue
+		}
+		out = append(out, *protocol.CloneProcessState(&v.State))
+	}
+	return out
+}
+
+// HasTurnWaitingProcesses reports whether any active promoted background
+// process belonging to turnID is still running and should hold the turn open.
+func (p *State) HasTurnWaitingProcesses(turnID string) bool {
+	if p == nil || len(p.ProcessOrder) == 0 {
+		return false
+	}
+	prefix := ""
+	if turnID != "" {
+		prefix = "tool:" + turnID + ":"
+	}
+	for _, id := range p.ProcessOrder {
+		v, ok := p.Processes[id]
+		if !ok || v.State.Released || v.State.Terminal() || !v.State.WaitOnTurn {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(v.State.Origin, prefix) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func (p *State) processOutputReferences(ids []string) []messages.OutputReference {

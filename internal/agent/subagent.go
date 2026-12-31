@@ -363,8 +363,48 @@ func (a *Agent) signalAgentActivityLocked() {
 	a.inbox.agentActivity = make(chan struct{})
 }
 
+func (a *Agent) hasPendingSteerLocked() bool {
+	userHeadSeen := false
+	for _, input := range a.conversation.durable.PendingInputViews() {
+		if input.Strategy == protocol.InputMessage {
+			continue
+		}
+		if !userHeadSeen && input.Strategy == protocol.InputSteer {
+			return true
+		}
+		userHeadSeen = true
+	}
+	return false
+}
+
+func (a *Agent) steerWake() (bool, <-chan struct{}) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hasPendingSteerLocked() {
+		return true, nil
+	}
+	if a.inbox.agentActivity == nil {
+		a.inbox.agentActivity = make(chan struct{})
+	}
+	return false, a.inbox.agentActivity
+}
+
+func (a *Agent) currentTurnIDLocked() string {
+	if a.sequences.turnSeq == 0 {
+		return ""
+	}
+	return fmt.Sprintf("turn-%d", a.sequences.turnSeq)
+}
+
+func (a *Agent) hasTurnWaitingOrPendingProcesses() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.conversation.durable.PendingProcessResults()) > 0 ||
+		a.conversation.durable.HasTurnWaitingProcesses(a.currentTurnIDLocked())
+}
+
 func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
-	waitingStatus := false
+	var waitingPhase protocol.RuntimePhase
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -386,11 +426,16 @@ func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
 			}
 			userHeadSeen = true
 		}
+		if len(a.conversation.durable.PendingProcessResults()) > 0 {
+			a.mu.Unlock()
+			return "process_completed", nil
+		}
+		waitingProcesses := a.conversation.durable.HasTurnWaitingProcesses(a.currentTurnIDLocked())
 		a.mu.Unlock()
 		if err := a.persistenceFailure(); err != nil {
 			return "", err
 		}
-		active := false
+		activeAgents := false
 		if a.services.supervisor != nil {
 			rows, err := a.services.supervisor.ListChildren(ctx)
 			if err != nil {
@@ -400,7 +445,7 @@ func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
 				if row.ParentSessionID != protocol.SessionID(a.conversation.sessionID) || row.Run.WaitPolicy != "notify" {
 					continue
 				}
-				active = active || row.Run.Active() || row.DeliveryPending
+				activeAgents = activeAgents || row.Run.Active() || row.DeliveryPending
 				interactionID := ""
 				if row.Approval != nil {
 					interactionID = "approval:" + row.Approval.ID
@@ -422,7 +467,7 @@ func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
 				}
 			}
 		}
-		if !active {
+		if !activeAgents && !waitingProcesses {
 			// A completion may have arrived after the inbox check.
 			select {
 			case <-changed:
@@ -431,9 +476,13 @@ func (a *Agent) waitAgentEvent(ctx context.Context) (string, error) {
 				return "no_pending_work", nil
 			}
 		}
-		if !waitingStatus {
-			a.setPhase(protocol.PhaseWaitingAgents)
-			waitingStatus = true
+		nextPhase := protocol.PhaseWaitingProcesses
+		if activeAgents {
+			nextPhase = protocol.PhaseWaitingAgents
+		}
+		if waitingPhase != nextPhase {
+			a.setPhase(nextPhase)
+			waitingPhase = nextPhase
 		}
 		select {
 		case <-ctx.Done():

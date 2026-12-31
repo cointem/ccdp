@@ -534,6 +534,12 @@ func eventDedupeKey(event Event) string {
 		if e != nil {
 			return dedupeID(EventTypeProcessStarted, e.State.ID)
 		}
+	case ProcessBackgrounded:
+		return dedupeID(EventTypeProcessBackgrounded, e.State.ID)
+	case *ProcessBackgrounded:
+		if e != nil {
+			return dedupeID(EventTypeProcessBackgrounded, e.State.ID)
+		}
 	case ProcessFinished:
 		return dedupeID(EventTypeProcessFinished, e.State.ID)
 	case *ProcessFinished:

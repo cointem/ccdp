@@ -74,7 +74,7 @@ func (m *Model) renderStatus() string {
 		}
 		if !startedAt.IsZero() {
 			elapsed = " · " + formatElapsed(now().Sub(startedAt))
-			if m.busy && m.activity.Phase == ActivityWaitingAgents {
+			if m.busy && (m.activity.Phase == ActivityWaitingAgents || m.activity.Phase == ActivityWaitingProcesses) {
 				elapsed = " · 本轮 " + formatElapsed(now().Sub(startedAt))
 			}
 		}

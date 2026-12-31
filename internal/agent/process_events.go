@@ -64,7 +64,7 @@ func (a *Agent) commitProcessFact(request processFactRequested) processFactResul
 	a.mu.Lock()
 	prior, exists := a.conversation.durable.Processes[f.State.ID]
 	a.mu.Unlock()
-	if f.Kind == "registered" && exists || f.Kind == "started" && exists && prior.State.Status != "registered" || f.Kind == "finished" && exists && prior.Result != nil || f.Kind == "released" && exists && prior.State.Released {
+	if f.Kind == "registered" && exists || f.Kind == "started" && exists && prior.State.Status != "registered" || f.Kind == "backgrounded" && exists && (prior.State.Background || prior.State.Terminal()) || f.Kind == "finished" && exists && prior.Result != nil || f.Kind == "released" && exists && prior.State.Released {
 		return processFactResult{outputID: prior.State.OutputID}
 	}
 	if f.Kind != "registered" && !exists {
@@ -76,6 +76,8 @@ func (a *Agent) commitProcessFact(request processFactRequested) processFactResul
 		event = session.ProcessRegistered{State: f.State}
 	case "started":
 		event = session.ProcessStarted{State: f.State}
+	case "backgrounded":
+		event = session.ProcessBackgrounded{State: f.State}
 	case "finished":
 		artifacts, err := p.RequestArtifacts()
 		if err != nil {
@@ -103,6 +105,15 @@ func (a *Agent) commitProcessFact(request processFactRequested) processFactResul
 	_, err := p.Commit(session.Batch{TransactionID: "process-" + f.Kind + ":" + f.State.ID, Events: []session.Event{event}})
 	if err != nil {
 		err = a.toolJournalFailure(err)
+	} else {
+		if f.Kind == "finished" || f.Kind == "released" {
+			a.mu.Lock()
+			a.signalAgentActivityLocked()
+			a.mu.Unlock()
+		}
+		if f.Kind == "backgrounded" || f.Kind == "finished" || f.Kind == "released" || f.Kind == "started" && f.State.Background {
+			a.publishState()
+		}
 	}
 	return processFactResult{outputID: f.State.OutputID, err: err}
 }

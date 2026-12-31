@@ -9,12 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"ccdp/internal/fsops"
 	"ccdp/internal/hooks"
 	"ccdp/internal/llm"
 	"ccdp/internal/mcp"
 	"ccdp/internal/messages"
 	"ccdp/internal/permissions"
+	"ccdp/internal/protocol"
 	"ccdp/internal/tooling"
+	"ccdp/internal/tools"
 )
 
 func TestNetworkReadScheduling(t *testing.T) {
@@ -180,5 +183,67 @@ func TestEarlyReadBarriersAndDiscard(t *testing.T) {
 	<-batch.items[0].done
 	if batch.items[0].ok {
 		t.Fatal("bypassed denial")
+	}
+}
+
+func TestEarlyReadEmitsToolStartedBeforePrefetchCompletes(t *testing.T) {
+	a := capabilityTestAgent(t)
+	a.ensureRun()
+	step := testToolStep(t, a)
+	path := filepath.Join(step.cfg.Workspace, "slow.txt")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := a.Watch(context.Background(), protocol.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	done := make(chan struct{})
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readTool, _ := step.toolLease.Get("Read")
+	tc := messages.ToolCall{ID: "read-1", Name: "Read", Arguments: map[string]any{"file_path": "slow.txt"}}
+	_, _, ver, err := a.toolCapabilityPolicy(tc, readTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := toolJournalContextForStep(step)
+	j.reads = []*earlyRead{{
+		call:    llm.ToolCall{ID: "read-1", Function: llm.Function{Name: "Read", Arguments: `{"file_path":"slow.txt"}`}},
+		done:    done,
+		policy:  ver,
+		path:    path,
+		version: fsops.FromInfo(info),
+		result:  tools.Result{Text: "1\thello"},
+		ok:      true,
+	}}
+	calls := []messages.ToolCall{tc}
+	finished := make(chan error, 1)
+	go func() {
+		_, err := a.dispatchToolsForContext(calls, j)
+		finished <- err
+	}()
+
+	// EventToolStarted must arrive while the prefetched read is still in flight.
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case u := <-sub.Updates():
+			if u.Type == protocol.UpdateStream && u.Event != nil && u.Event.Kind == protocol.EventToolStarted && u.Event.Tool != nil && u.Event.Tool.ID == "read-1" {
+				goto started
+			}
+		case <-deadline:
+			close(done)
+			t.Fatal("EventToolStarted was blocked until earlyRead finished")
+		}
+	}
+started:
+	close(done)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
 	}
 }

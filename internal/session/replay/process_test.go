@@ -76,3 +76,59 @@ func TestProcessFactsRoundTripAndCompactionPreservesDelivery(t *testing.T) {
 		t.Fatal("replay accepted duplicate delivery")
 	}
 }
+
+func TestProcessBackgroundedReplayAndTurnWaiting(t *testing.T) {
+	state := New()
+	p := protocol.ProcessState{
+		ProcessOutput: protocol.ProcessOutput{ID: "p.runtime.owner.promoted", Status: "registered"},
+		ProcessInfo:   protocol.ProcessInfo{Origin: "tool:turn-1:step-1:bash", Command: "go test ./..."},
+		Revision:      1,
+	}
+	registered := session.ProcessRegistered{State: p}
+	p.Status = "running"
+	p.Revision++
+	started := session.ProcessStarted{State: p}
+	for _, e := range []session.Event{registered, started} {
+		frozen, err := session.CloneEvent(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := state.Apply(frozen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(state.ActiveBackgroundProcesses()) != 0 || state.HasTurnWaitingProcesses("turn-1") {
+		t.Fatalf("foreground process should not be active background yet: %+v", state.ActiveBackgroundProcesses())
+	}
+	p.Background = true
+	p.WaitOnTurn = true
+	p.Revision++
+	backgrounded, err := session.CloneEvent(session.ProcessBackgrounded{State: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Apply(backgrounded); err != nil {
+		t.Fatal(err)
+	}
+	bg := state.ActiveBackgroundProcesses()
+	if len(bg) != 1 || bg[0].ID != p.ID || !bg[0].Background || !bg[0].WaitOnTurn {
+		t.Fatalf("unexpected active background processes: %+v", bg)
+	}
+	if !state.HasTurnWaitingProcesses("turn-1") || state.HasTurnWaitingProcesses("turn-2") {
+		t.Fatal("turn waiting should scope to the originating turn")
+	}
+	p.Status = "exited"
+	p.ResultID = "result." + p.ID
+	p.OutputID = strings.Repeat("b", 64)
+	p.Revision++
+	finished, err := session.CloneEvent(session.ProcessFinished{State: p, Result: session.BlobRef{Hash: p.OutputID, Size: 10, MediaType: "text/plain"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Apply(finished); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.ActiveBackgroundProcesses()) != 0 || state.HasTurnWaitingProcesses("turn-1") {
+		t.Fatalf("finished process should no longer be active: %+v", state.ActiveBackgroundProcesses())
+	}
+}

@@ -20,7 +20,7 @@ func (p *State) Apply(event session.Event) (err error) {
 		}
 	}()
 	switch e := event.(type) {
-	case *session.ProcessRegistered, *session.ProcessStarted, *session.ProcessFinished, *session.ProcessReleased, *session.ProcessResultsProjected:
+	case *session.ProcessRegistered, *session.ProcessStarted, *session.ProcessBackgrounded, *session.ProcessFinished, *session.ProcessReleased, *session.ProcessResultsProjected:
 		return p.applyProcess(e)
 	case *session.SessionCreated:
 		p.ID, p.CreatedAt = e.SessionID, e.CreatedAt

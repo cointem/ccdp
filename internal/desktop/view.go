@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -326,6 +327,7 @@ func (a *app) composer(c *ui.Context, conv *conversation) {
 	ui.Column(c).Padding(12, 28, 16, 28).Gap(9).Children(func() {
 		ui.Column(c).MaxWidth(740).WidthPercent(100).AlignSelf(ui.Center).Gap(8).Children(func() {
 			a.decisions(c, conv)
+			a.backgroundProcessBanner(c, conv)
 			for _, input := range conv.view.PendingInputs {
 				if input.Strategy == protocol.InputMessage {
 					continue
@@ -364,6 +366,36 @@ func (a *app) composer(c *ui.Context, conv *conversation) {
 			})
 		})
 	})
+}
+
+func (a *app) backgroundProcessBanner(c *ui.Context, conv *conversation) {
+	if conv == nil || len(conv.view.BackgroundProcesses) == 0 {
+		return
+	}
+	var active []protocol.ProcessState
+	for _, p := range conv.view.BackgroundProcesses {
+		if p.Released || p.Terminal() || !p.Background {
+			continue
+		}
+		active = append(active, p)
+	}
+	if len(active) == 0 {
+		return
+	}
+	t := c.Theme()
+	limit := min(3, len(active))
+	for i := 0; i < limit; i++ {
+		p := active[i]
+		label := "后台运行中"
+		if i == limit-1 && len(active) > limit {
+			label += fmt.Sprintf(" (+%d)", len(active)-limit)
+		}
+		summary := strings.Join(strings.Fields(cmp.Or(strings.TrimSpace(p.Description), strings.TrimSpace(p.Command), p.ID)), " ")
+		ui.Row(c.Key("bg:"+p.ID)).Gap(6).AlignItems(ui.Center).Padding(8, 12).Background(t.Surface).Radius(8).Children(func() {
+			ui.Icon(c, icons["terminal"]).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
+			ui.Text(c, label+" · "+shorten(summary, 100)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+		})
+	}
 }
 
 func (a *app) decisions(c *ui.Context, conv *conversation) {

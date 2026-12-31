@@ -48,7 +48,7 @@ func workItem(item protocol.TranscriptItem) bool {
 			return true
 		}
 		switch toolState(item) {
-		case "成功", "进行中", "等待执行":
+		case "成功", "进行中", "后台运行中", "等待执行":
 			return true
 		default:
 			return false
@@ -77,7 +77,7 @@ func quietWait(item protocol.TranscriptItem) bool {
 		var result struct{ Reason string }
 		if json.Unmarshal([]byte(item.Text), &result) == nil {
 			switch result.Reason {
-			case "collaboration", "user_input", "no_pending_work":
+			case "collaboration", "user_input", "process_completed", "no_pending_work":
 				return true
 			}
 		}

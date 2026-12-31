@@ -42,6 +42,8 @@ func decodeEvent(w wireEvent) (Event, error) {
 		event = &ProcessRegistered{}
 	case EventTypeProcessStarted:
 		event = &ProcessStarted{}
+	case EventTypeProcessBackgrounded:
+		event = &ProcessBackgrounded{}
 	case EventTypeProcessFinished:
 		event = &ProcessFinished{}
 	case EventTypeProcessReleased:

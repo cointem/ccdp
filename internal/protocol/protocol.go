@@ -642,9 +642,10 @@ const (
 	PhasePreparing       RuntimePhase = "preparing"
 	PhaseStreaming       RuntimePhase = "streaming"
 	PhaseFinalizing      RuntimePhase = "finalizing"
-	PhaseExecutingTools  RuntimePhase = "executing_tools"
-	PhaseWaitingAgents   RuntimePhase = "waiting_agents"
-	PhaseWaitingApproval RuntimePhase = "waiting_approval"
+	PhaseExecutingTools   RuntimePhase = "executing_tools"
+	PhaseWaitingAgents    RuntimePhase = "waiting_agents"
+	PhaseWaitingProcesses RuntimePhase = "waiting_processes"
+	PhaseWaitingApproval  RuntimePhase = "waiting_approval"
 	PhaseCompacting      RuntimePhase = "compacting"
 	PhaseStopping        RuntimePhase = "stopping"
 	PhaseClosed          RuntimePhase = "closed"
@@ -890,9 +891,10 @@ type SessionView struct {
 	SystemTokens   int           `json:"system_tokens,omitempty"`
 	ToolsTokens    int           `json:"tools_tokens,omitempty"`
 	MessagesTokens int           `json:"messages_tokens,omitempty"`
-	History        []MessageView `json:"history,omitempty"`
-	PendingInputs  []InputView   `json:"pending_inputs,omitempty"`
-	Approval       *ApprovalView `json:"approval,omitempty"`
+	History             []MessageView  `json:"history,omitempty"`
+	PendingInputs       []InputView    `json:"pending_inputs,omitempty"`
+	BackgroundProcesses []ProcessState `json:"background_processes,omitempty"`
+	Approval            *ApprovalView  `json:"approval,omitempty"`
 	Tasks          []TaskView    `json:"tasks,omitempty"`
 	LastTurn       *TurnOutcome  `json:"last_turn,omitempty"`
 }

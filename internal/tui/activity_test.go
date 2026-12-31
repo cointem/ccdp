@@ -385,3 +385,36 @@ func TestLightStatePreservesCatalogAndUpdatesRuntimeFacts(t *testing.T) {
 		t.Fatalf("runtime state was not applied: %+v", m.snapshot)
 	}
 }
+
+func TestWaitingProcessesStatusAndBackgroundIndicator(t *testing.T) {
+	m := astraModel(t, 120, 24)
+	view := protocol.SessionView{
+		SessionID:     protocol.SessionID(m.sessionID),
+		Busy:          true,
+		Phase:         protocol.PhaseWaitingProcesses,
+		WorkStartedAt: now().Add(-15 * time.Second),
+		BackgroundProcesses: []protocol.ProcessState{
+			{
+				ProcessOutput: protocol.ProcessOutput{ID: "p.1", Status: "running"},
+				ProcessInfo:   protocol.ProcessInfo{Command: "go test ./...", Description: "run unit tests", Background: true, WaitOnTurn: true},
+			},
+			{
+				ProcessOutput: protocol.ProcessOutput{ID: "p.2", Status: "running"},
+				ProcessInfo:   protocol.ProcessInfo{Command: "npm run dev", Background: true},
+			},
+		},
+	}
+	m.applySnapshot(view)
+	status := sanitizeANSI(m.renderStatus())
+	if !strings.Contains(status, "等待后台任务 · 本轮 15s") {
+		t.Fatalf("unexpected waiting processes status: %q", status)
+	}
+	bg := sanitizeANSI(m.renderBackgroundProcesses())
+	if !strings.Contains(bg, "后台运行中 · run unit tests") || !strings.Contains(bg, "后台运行中 · npm run dev") {
+		t.Fatalf("background process indicator missing task details: %q", bg)
+	}
+	frame := ansi.Strip(m.View())
+	if !strings.Contains(frame, "后台运行中 · run unit tests") {
+		t.Fatalf("background indicator missing from composed frame:\n%s", frame)
+	}
+}

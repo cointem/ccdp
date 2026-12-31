@@ -139,3 +139,27 @@ func TestActivityFailureLabels(t *testing.T) {
 		t.Fatalf("%q %q %q", heading, input, out)
 	}
 }
+
+func TestBackgroundCommandActivityAndComposerIndicator(t *testing.T) {
+	a, conv, _ := testApp(t)
+	conv.client = &fakeRuntime{}
+	proc := protocol.ProcessState{
+		ProcessInfo:   protocol.ProcessInfo{Command: "go test ./...", Description: "跑单元测试", Background: true, WaitOnTurn: true},
+		ProcessOutput: protocol.ProcessOutput{ID: "p.bg.1", Status: "running"},
+	}
+	conv.view.Transcript = []protocol.TranscriptItem{
+		{ID: "cmd", Kind: "tool", Tool: "Bash", Status: "success", Process: &proc},
+		{ID: "answer", Kind: "assistant", Text: "正在后台跑测试，先回答你的问题。"},
+	}
+	conv.view.BackgroundProcesses = []protocol.ProcessState{proc}
+	tt := ui.NewTester(a.view, 1000, 650)
+	if !tt.HasText("后台运行中 · 跑单元测试") {
+		t.Fatal("composer missing lightweight background process indicator")
+	}
+	if _, got := activitySummary(conv.view.Transcript[0]); got != "后台运行中 go test ./..." {
+		t.Fatalf("background bash summary = %q", got)
+	}
+	if toolState(conv.view.Transcript[0]) != "后台运行中" {
+		t.Fatalf("background bash toolState = %q", toolState(conv.view.Transcript[0]))
+	}
+}

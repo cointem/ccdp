@@ -303,6 +303,7 @@ func (a *Agent) buildToolContext(tc messages.ToolCall, turnCtx context.Context, 
 		tctx.Args[name] = value
 	}
 	tctx.Timeout = cfg.BashTimeout()
+	tctx.SteerWake = a.steerWake
 	tctx.ReplaceTodos = a.replaceTodos
 	tctx.ReadOutput = a.readOutput
 	if cfg.MaxResultSizeBytes > 0 {
@@ -476,7 +477,7 @@ func (c toolInvocation) ReadOnly() bool { return c.agent.toolCallIsReadOnly(c.jo
 
 func (c toolInvocation) Execute() tooling.Result {
 	if i := c.journal.callIndex; i < len(c.journal.reads) {
-		<-c.journal.reads[i].done
+		defer func(done <-chan struct{}) { <-done }(c.journal.reads[i].done)
 	}
 	a := c.agent
 	if a.interrupted() {

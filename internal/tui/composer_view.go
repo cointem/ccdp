@@ -300,3 +300,43 @@ func (m Model) renderPendingInputs() string {
 	}
 	return strings.Join(rows, "\n")
 }
+
+func (m Model) visibleBackgroundProcesses() []protocol.ProcessState {
+	var active []protocol.ProcessState
+	for _, p := range m.snapshot.BackgroundProcesses {
+		if p.Released || p.Terminal() || !p.Background {
+			continue
+		}
+		active = append(active, p)
+	}
+	return active
+}
+
+func (m Model) renderBackgroundProcesses() string {
+	procs := m.visibleBackgroundProcesses()
+	if len(procs) == 0 {
+		return ""
+	}
+	limit := min(3, max(1, m.height/6))
+	rows := make([]string, 0, limit)
+	for i, p := range procs {
+		if i >= limit {
+			break
+		}
+		label := "后台运行中"
+		if i == limit-1 && len(procs) > limit {
+			label += fmt.Sprintf(" (+%d)", len(procs)-limit)
+		}
+		summary := strings.TrimSpace(p.Description)
+		if summary == "" {
+			summary = strings.TrimSpace(p.Command)
+		}
+		if summary == "" {
+			summary = p.ID
+		}
+		summary = strings.Join(strings.Fields(sanitizeANSI(summary)), " ")
+		prefix := " " + styleToolRun.Render("•") + " "
+		rows = append(rows, prefix+styleHints.Render(truncateDisplay(label+" · "+summary, max(1, m.width-3))))
+	}
+	return strings.Join(rows, "\n")
+}

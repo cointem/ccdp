@@ -8,6 +8,7 @@ import (
 const (
 	EventTypeProcessRegistered       EventType = "ProcessRegistered"
 	EventTypeProcessStarted          EventType = "ProcessStarted"
+	EventTypeProcessBackgrounded     EventType = "ProcessBackgrounded"
 	EventTypeProcessFinished         EventType = "ProcessFinished"
 	EventTypeProcessReleased         EventType = "ProcessReleased"
 	EventTypeProcessResultsProjected EventType = "ProcessResultsProjected"
@@ -17,6 +18,9 @@ type ProcessRegistered struct {
 	State protocol.ProcessState `json:"state"`
 }
 type ProcessStarted struct {
+	State protocol.ProcessState `json:"state"`
+}
+type ProcessBackgrounded struct {
 	State protocol.ProcessState `json:"state"`
 }
 type ProcessFinished struct {
@@ -42,11 +46,13 @@ type ProcessResultsProjected struct {
 
 func (ProcessRegistered) Type() EventType       { return EventTypeProcessRegistered }
 func (ProcessStarted) Type() EventType          { return EventTypeProcessStarted }
+func (ProcessBackgrounded) Type() EventType     { return EventTypeProcessBackgrounded }
 func (ProcessFinished) Type() EventType         { return EventTypeProcessFinished }
 func (ProcessReleased) Type() EventType         { return EventTypeProcessReleased }
 func (ProcessResultsProjected) Type() EventType { return EventTypeProcessResultsProjected }
 func (ProcessRegistered) seal()                 {}
 func (ProcessStarted) seal()                    {}
+func (ProcessBackgrounded) seal()               {}
 func (ProcessFinished) seal()                   {}
 func (ProcessReleased) seal()                   {}
 func (ProcessResultsProjected) seal()           {}
@@ -63,7 +69,16 @@ func validateProcess(s protocol.ProcessState) error {
 	return nil
 }
 func (e ProcessRegistered) validate() error { return validateProcess(e.State) }
-func (e ProcessStarted) validate() error    { return validateProcess(e.State) }
+func (e ProcessStarted) validate() error { return validateProcess(e.State) }
+func (e ProcessBackgrounded) validate() error {
+	if err := validateProcess(e.State); err != nil {
+		return err
+	}
+	if !e.State.Background {
+		return fmt.Errorf("backgrounded process must set background=true")
+	}
+	return nil
+}
 func (e ProcessFinished) validate() error {
 	if err := validateProcess(e.State); err != nil {
 		return err

@@ -74,6 +74,9 @@ func toolState(item protocol.TranscriptItem) string {
 	case p.Status == "":
 		return status
 	case !p.Terminal():
+		if p.Background {
+			return "后台运行中"
+		}
 		return "进行中"
 	case p.ExitCode != nil && *p.ExitCode != 0:
 		return fmt.Sprintf("退出码 %d", *p.ExitCode)
@@ -192,12 +195,14 @@ func activitySummary(item protocol.TranscriptItem) (glyph, label string) {
 			switch status {
 			case "进行中":
 				label = "正在运行 " + command
+			case "后台运行中":
+				label = "后台运行中 " + command
 			case "等待执行":
 				label = "等待运行 " + command
 			}
 		}
 	}
-	if status != "成功" && status != "进行中" && status != "等待执行" {
+	if status != "成功" && status != "进行中" && status != "后台运行中" && status != "等待执行" {
 		if missingReadPath(item) != "" {
 			status = "路径不存在"
 		}

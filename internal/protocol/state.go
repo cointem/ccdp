@@ -28,8 +28,9 @@ type SessionState struct {
 	SystemTokens      int                `json:"system_tokens,omitempty"`
 	ToolsTokens       int                `json:"tools_tokens,omitempty"`
 	MessagesTokens    int                `json:"messages_tokens,omitempty"`
-	PendingInputs     []InputView        `json:"pending_inputs,omitempty"`
-	Approval          *ApprovalView      `json:"approval,omitempty"`
+	PendingInputs       []InputView        `json:"pending_inputs,omitempty"`
+	BackgroundProcesses []ProcessState     `json:"background_processes,omitempty"`
+	Approval            *ApprovalView      `json:"approval,omitempty"`
 	Tasks             []TaskView         `json:"tasks,omitempty"`
 	LastTurn          *TurnOutcome       `json:"last_turn,omitempty"`
 }
@@ -59,6 +60,7 @@ func (v *SessionView) ApplyState(s SessionState) {
 	v.ToolsTokens = s.ToolsTokens
 	v.MessagesTokens = s.MessagesTokens
 	v.PendingInputs = s.PendingInputs
+	v.BackgroundProcesses = s.BackgroundProcesses
 	v.Approval = s.Approval
 
 	v.Tasks = s.Tasks
@@ -91,8 +93,9 @@ func (v SessionView) State() SessionState {
 		SystemTokens:      v.SystemTokens,
 		ToolsTokens:       v.ToolsTokens,
 		MessagesTokens:    v.MessagesTokens,
-		PendingInputs:     v.PendingInputs,
-		Approval:          v.Approval,
+		PendingInputs:       v.PendingInputs,
+		BackgroundProcesses: v.BackgroundProcesses,
+		Approval:            v.Approval,
 
 		Tasks:    v.Tasks,
 		LastTurn: v.LastTurn,

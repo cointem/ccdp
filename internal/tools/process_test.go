@@ -589,3 +589,105 @@ func TestProcessIncompleteUTF8AtPermanentLogEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestForegroundBashPromotesToBackgroundOnSteer(t *testing.T) {
+	ctx := freshCtx(t)
+	gateFile := filepath.Join(ctx.WorkingDir, "release-steer")
+	var mu sync.Mutex
+	pending := false
+	wake := make(chan struct{})
+	var kinds []string
+	var promotedState protocol.ProcessState
+	ctx.ProcessOrigin = "tool:turn-1:step-1:bash"
+	ctx.ProcessEvent = func(ev protocol.ProcessEvent) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		kinds = append(kinds, ev.Kind)
+		if ev.Kind == "backgrounded" {
+			promotedState = ev.State
+		}
+		return "", nil
+	}
+	ctx.SteerWake = func() (bool, <-chan struct{}) {
+		mu.Lock()
+		defer mu.Unlock()
+		return pending, wake
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		pending = true
+		close(wake)
+		mu.Unlock()
+	}()
+	cmd := fmt.Sprintf("printf started && while [ ! -f %q ]; do sleep 0.05; done && printf done", gateFile)
+	out, err := runToolData(t, NewBashTool(), ctx, map[string]any{"command": cmd})
+	v := decodeProcess(t, out, err)
+	if v.Status != "running" || v.ID == "" {
+		t.Fatalf("expected running promoted process, got %+v", v)
+	}
+	if !strings.Contains(v.Warning, "Moved to background") {
+		t.Fatalf("expected background promotion warning, got %q", v.Warning)
+	}
+	mu.Lock()
+	gotKinds := append([]string(nil), kinds...)
+	gotState := promotedState
+	mu.Unlock()
+	if !gotState.Background || !gotState.WaitOnTurn {
+		t.Fatalf("promoted state missing flags: %+v (events=%v)", gotState, gotKinds)
+	}
+	mp, err := ctx.Resources.Processes.Get(v.ID)
+	if err != nil {
+		t.Fatalf("promoted process handle missing: %v", err)
+	}
+	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-mp.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("promoted background process never exited")
+	}
+	finalOut, err := runToolData(t, NewProcessTool(), ctx, map[string]any{"id": v.ID, "action": "read"})
+	final := decodeProcess(t, finalOut, err)
+	if final.Status != "exited" || !strings.Contains(final.Output, "starteddone") {
+		t.Fatalf("promoted process did not finish cleanly: %+v", final)
+	}
+}
+
+func TestProcessWaitYieldsOnSteerWithoutStopping(t *testing.T) {
+	ctx := freshCtx(t)
+	out, err := runToolData(t, NewBashTool(), ctx, map[string]any{"command": "printf a && sleep 0.5 && printf b", "background": true})
+	v := decodeProcess(t, out, err)
+
+	var mu sync.Mutex
+	pending := false
+	wake := make(chan struct{})
+	waitCtx := *ctx
+	waitCtx.SteerWake = func() (bool, <-chan struct{}) {
+		mu.Lock()
+		defer mu.Unlock()
+		return pending, wake
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		pending = true
+		close(wake)
+		mu.Unlock()
+	}()
+	waitOut, err := runToolData(t, NewProcessTool(), &waitCtx, map[string]any{"id": v.ID, "action": "wait"})
+	yielded := decodeProcess(t, waitOut, err)
+	if yielded.Status != "running" || !strings.Contains(yielded.Warning, "Wait yielded") {
+		t.Fatalf("expected yielded running wait result, got %+v", yielded)
+	}
+	mp, err := ctx.Resources.Processes.Get(v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-mp.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background process stopped or hung after wait yield")
+	}
+}

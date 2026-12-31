@@ -416,6 +416,32 @@ func (mp *managedProcess) appendOutput(fragment []byte) {
 
 func (mp *managedProcess) write(input string) error { return mp.cmd.WriteInput([]byte(input)) }
 
+// promoteToBackground transitions a running foreground process into a
+// turn-scoped background process so a queued user steer can be delivered
+// immediately without killing the command.
+func (mp *managedProcess) promoteToBackground() (bool, error) {
+	if mp == nil {
+		return false, nil
+	}
+	mp.mu.Lock()
+	if mp.exited {
+		mp.mu.Unlock()
+		return false, nil
+	}
+	if mp.identity.Background && mp.identity.WaitOnTurn {
+		mp.mu.Unlock()
+		return true, nil
+	}
+	mp.identity.Background = true
+	mp.identity.WaitOnTurn = true
+	mp.identity.Revision++
+	mp.mu.Unlock()
+	if err := mp.fact("backgrounded"); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (mp *managedProcess) stop() (string, bool, error) {
 	if mp == nil {
 		return "", true, nil

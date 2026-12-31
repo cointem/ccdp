@@ -276,7 +276,7 @@ func (t *Transcript) Facts(events []session.Event) {
 			t.applyToolStarted(b)
 		case session.EventTypeToolFinished:
 			t.applyToolFinished(b)
-		case session.EventTypeProcessRegistered, session.EventTypeProcessStarted, session.EventTypeProcessFinished:
+		case session.EventTypeProcessRegistered, session.EventTypeProcessStarted, session.EventTypeProcessBackgrounded, session.EventTypeProcessFinished:
 			var e struct {
 				State protocol.ProcessState `json:"state"`
 			}
@@ -303,7 +303,7 @@ func (t *Transcript) Facts(events []session.Event) {
 // transcript projection.
 func transcriptRelevantEvent(typ session.EventType) bool {
 	switch typ {
-	case session.EventTypeProcessRegistered, session.EventTypeProcessStarted, session.EventTypeProcessFinished, session.EventTypeProcessReleased, session.EventTypeInputQueued, session.EventTypeInputDelivered, session.EventTypeInputCancelled, session.EventTypeAssistantCommitted,
+	case session.EventTypeProcessRegistered, session.EventTypeProcessStarted, session.EventTypeProcessBackgrounded, session.EventTypeProcessFinished, session.EventTypeProcessReleased, session.EventTypeInputQueued, session.EventTypeInputDelivered, session.EventTypeInputCancelled, session.EventTypeAssistantCommitted,
 		session.EventTypeToolStarted, session.EventTypeToolFinished, session.EventTypeTurnFinished,
 		session.EventTypeConversationReset:
 		return true

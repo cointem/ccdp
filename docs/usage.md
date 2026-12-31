@@ -156,7 +156,7 @@ OpenAI 兼容服务和本地模型服务可通过 `base_url` 接入。实际支�
 
 使用 Responses 或 Anthropic Messages 流式接口时，主 Agent 收到完整的工具块就可以提前运行开头连续的 Read、Glob、Rg、LS，最多提前运行一批。需要审批或配置了 PreToolUse 钩子时，按常规流程执行。回复失败或截断时会丢弃预读结果。Chat Completions 仍在回复结束后调度工具。
 
-`bash_timeout_seconds` 设置前台命令的默认超时，后台命令默认不设执行期限。工具输出预算使用字节：`max_result_size_bytes` 限制单个结果，`max_tool_output_bytes_per_turn` 限制整轮结果。
+`bash_timeout_seconds` 设置前台命令的默认超时，后台命令默认不设执行期限。工具输出预算使用字节：`max_result_size_bytes` 限制单个结果，`max_tool_output_bytes_per_turn` 限制整轮结果。前台命令或 `Process(action="wait")` 运行期间收到队头 steer 消息时，会自动无损转入后台或让出等待以便先回复用户；这类临时转后台的命令会保持当前轮处于“等待后台任务”直到其完成或被停止（显式 `background=true` 的常驻命令不阻塞本轮结束），TUI 与桌面端都会在输入框上方轻提示当前后台任务内容。
 
 长输出通过 `ReadOutput(output_id, offset, limit)` 按字节续读，包括 WebFetch 全文和已结束命令的保留日志。停止进程或释放临时日志后，已保存的输出仍可读取；运行中的命令通过 `Process` 查看进度或发送输入。
 

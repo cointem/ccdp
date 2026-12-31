@@ -24,6 +24,13 @@ func CloneSessionView(v SessionView) SessionView {
 		v.History[i].ToolCalls = slices.Clone(v.History[i].ToolCalls)
 	}
 	v.PendingInputs = slices.Clone(v.PendingInputs)
+	if len(v.BackgroundProcesses) > 0 {
+		procs := make([]ProcessState, len(v.BackgroundProcesses))
+		for i := range v.BackgroundProcesses {
+			procs[i] = *CloneProcessState(&v.BackgroundProcesses[i])
+		}
+		v.BackgroundProcesses = procs
+	}
 	v.Tasks = slices.Clone(v.Tasks)
 	if v.Approval != nil {
 		copy := *v.Approval

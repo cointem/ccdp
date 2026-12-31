@@ -328,10 +328,13 @@ func TestTruncatedToolCallsVoided(t *testing.T) {
 
 // TestSteerQueuedMessageInjected pins the steering semantics: a message sent
 // while the agent is busy is injected into the RUNNING turn at the next
-// tool-result boundary, not deferred to a follow-up turn.
+// tool-result boundary, not deferred to a follow-up turn. A running foreground
+// Bash call promotes to background so the steer is answered immediately, and
+// the turn settles after the promoted command finishes.
 func TestSteerQueuedMessageInjected(t *testing.T) {
 	f := &fakeLLM{script: []string{
 		"tool:Bash|command=sleep 0.4",
+		"text:acknowledged",
 		"text:done",
 	}}
 	ag, events := newTestAgent(t, f)
@@ -355,15 +358,17 @@ func TestSteerQueuedMessageInjected(t *testing.T) {
 		}
 	}
 	n := len(history)
-	if n != 5 {
-		t.Fatalf("steered conversation should have 5 messages, got %d", n)
+	if n != 6 {
+		t.Fatalf("steered conversation should have 6 messages, got %d", n)
 	}
-	last, prev := history[n-1], history[n-2]
-	if last.Role != messages.RoleAssistant || !strings.Contains(last.Content, "done") {
-		t.Fatalf("expected final assistant 'done', got %q (%s)", last.Content, last.Role)
+	if history[3].Role != messages.RoleUser || history[3].Content != "steered message" {
+		t.Fatalf("steered message must precede the immediate reply, got %q (%s)", history[3].Content, history[3].Role)
 	}
-	if prev.Role != messages.RoleUser || prev.Content != "steered message" {
-		t.Fatalf("steered message must precede the reply, got %q (%s)", prev.Content, prev.Role)
+	if history[4].Role != messages.RoleAssistant || !strings.Contains(history[4].Content, "acknowledged") {
+		t.Fatalf("expected immediate steer reply 'acknowledged', got %q (%s)", history[4].Content, history[4].Role)
+	}
+	if history[5].Role != messages.RoleAssistant || !strings.Contains(history[5].Content, "done") {
+		t.Fatalf("expected final assistant 'done' after background completion, got %q (%s)", history[5].Content, history[5].Role)
 	}
 }
 

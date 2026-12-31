@@ -167,6 +167,15 @@ func (a *Agent) reuseRead(j toolJournalContext, ctx *tools.Context) (tools.Resul
 		return tools.Result{}, false
 	}
 	r := j.reads[j.callIndex]
+	if ctx != nil && ctx.Context != nil {
+		select {
+		case <-r.done:
+		case <-ctx.Context.Done():
+			return tools.Result{}, false
+		}
+	} else {
+		<-r.done
+	}
 	if !r.ok || !a.earlyReadAllowed(j.policyRevision, r.call.Function.Name) || !a.capabilityApprovalCurrent(r.policy) {
 		return tools.Result{}, false
 	}

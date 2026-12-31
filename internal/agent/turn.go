@@ -282,7 +282,7 @@ func (a *Agent) runTurn(input turnInput) {
 			preparation = stepPreparation{}
 			continue
 		}
-		if outcome.action == stepWait && a.children.childState == nil {
+		if outcome.action == stepWait && (a.children.childState == nil || a.hasTurnWaitingOrPendingProcesses()) {
 			// runStep has released every frozen lease before the parent waits.
 			reason, err := a.waitAgentEvent(turnCtx)
 			if err != nil {

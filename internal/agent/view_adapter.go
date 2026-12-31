@@ -83,6 +83,7 @@ func (a *Agent) stateLocked() protocol.SessionState {
 		return capabilityKey(view.SandboxRuntime.SessionGrants[i]) < capabilityKey(view.SandboxRuntime.SessionGrants[j])
 	})
 	view.PendingInputs = append([]protocol.InputView(nil), a.conversation.durable.PendingInputViews()...)
+	view.BackgroundProcesses = a.conversation.durable.ActiveBackgroundProcesses()
 	decisions := protocol.CloneSessionView(protocol.SessionView{Approval: a.decisions.pendingApproval, Question: a.decisions.pendingQuestion})
 	view.Approval, view.Question = decisions.Approval, decisions.Question
 	if a.lifecycle.lastTurn != nil {

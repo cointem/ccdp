@@ -23,9 +23,10 @@ const (
 	ActivityWaitingResponse ActivityPhase = "waiting_response"
 	ActivityStreaming       ActivityPhase = "streaming"
 	ActivityFinalizing      ActivityPhase = "finalizing"
-	ActivityRunningTool     ActivityPhase = "running_tool"
-	ActivityWaitingAgents   ActivityPhase = "waiting_agents"
-	ActivityWaitingApproval ActivityPhase = "waiting_approval"
+	ActivityRunningTool      ActivityPhase = "running_tool"
+	ActivityWaitingAgents    ActivityPhase = "waiting_agents"
+	ActivityWaitingProcesses ActivityPhase = "waiting_processes"
+	ActivityWaitingApproval  ActivityPhase = "waiting_approval"
 	ActivityWaitingQuestion ActivityPhase = "waiting_question"
 	ActivityRetrying        ActivityPhase = "retrying"
 	ActivityCompacting      ActivityPhase = "compacting"
@@ -142,6 +143,8 @@ func activityPhase(phase protocol.RuntimePhase) ActivityPhase {
 		return ActivityRunningTool
 	case protocol.PhaseWaitingAgents:
 		return ActivityWaitingAgents
+	case protocol.PhaseWaitingProcesses:
+		return ActivityWaitingProcesses
 	case protocol.PhaseWaitingApproval:
 		return ActivityWaitingApproval
 	case protocol.PhaseCompacting:
@@ -170,6 +173,8 @@ func activityCopy(phase protocol.RuntimePhase, busy bool, detail string) (string
 		return "正在运行工具", detail
 	case protocol.PhaseWaitingAgents:
 		return "等待子任务", detail
+	case protocol.PhaseWaitingProcesses:
+		return "等待后台任务", detail
 	case protocol.PhaseWaitingApproval:
 		return "等待你的决定", detail
 	case protocol.PhaseCompacting:

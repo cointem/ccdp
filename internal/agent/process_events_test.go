@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -731,5 +732,258 @@ func TestToolOutputBudgetPreservesSessionArtifacts(t *testing.T) {
 func TestLoadSessionRejectsTraversalID(t *testing.T) {
 	if _, err := archive.Load(t.TempDir(), "../outside"); err == nil {
 		t.Fatal("expected traversal session id to be rejected")
+	}
+}
+
+func TestForegroundBashPromotesToBackgroundOnSteerAndHoldsTurn(t *testing.T) {
+	var a *Agent
+	var mu sync.Mutex
+	var gateFile string
+	step := 0
+	sawSteer1 := make(chan struct{})
+	sawSteer2 := make(chan struct{})
+	sawCompletion := false
+	var step4Messages []string
+
+	provider := &childRuntimeTestProvider{
+		name: "steer-promote-bg",
+		stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+			mu.Lock()
+			step++
+			cur := step
+			gf := gateFile
+			mu.Unlock()
+			switch cur {
+			case 1:
+				cmdText := fmt.Sprintf("printf boot && while [ ! -f %q ]; do sleep 0.05; done && printf finished", gf)
+				args, _ := json.Marshal(map[string]any{"command": cmdText, "description": "long build"})
+				return llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "bash-1", Type: "function", Function: llm.Function{Name: "Bash", Arguments: llm.ArgumentsJSON(args)}}}, FinishReason: "tool_calls"}, nil
+			case 2:
+				foundSteer, foundMoved := false, false
+				for _, m := range req.Messages {
+					content := fmt.Sprint(m.Content)
+					if m.Role == "user" && strings.Contains(content, "steer one") {
+						foundSteer = true
+					}
+					if m.Role == "tool" && strings.Contains(content, "Moved to background") {
+						foundMoved = true
+					}
+				}
+				if !foundSteer || !foundMoved {
+					return llm.StreamResult{}, fmt.Errorf("step 2 missing steer (%v) or background promotion (%v)", foundSteer, foundMoved)
+				}
+				close(sawSteer1)
+				return llm.StreamResult{Text: "got steer one while build runs", FinishReason: "stop"}, nil
+			case 3:
+				foundSteer2 := false
+				for _, m := range req.Messages {
+					if m.Role == "user" && strings.Contains(fmt.Sprint(m.Content), "steer two") {
+						foundSteer2 = true
+					}
+				}
+				if !foundSteer2 {
+					return llm.StreamResult{}, fmt.Errorf("step 3 missing steer two")
+				}
+				close(sawSteer2)
+				return llm.StreamResult{Text: "got steer two while waiting", FinishReason: "stop"}, nil
+			case 4:
+				for _, m := range req.Messages {
+					content := fmt.Sprint(m.Content)
+					mu.Lock()
+					step4Messages = append(step4Messages, m.Role+":"+content)
+					if m.Role == "user" && strings.Contains(content, protocol.ProcessCompletionLabel) && strings.Contains(content, "finished") {
+						sawCompletion = true
+					}
+					mu.Unlock()
+				}
+				return llm.StreamResult{Text: "build finished", FinishReason: "stop"}, nil
+			default:
+				return llm.StreamResult{Text: "unexpected extra call", FinishReason: "stop"}, nil
+			}
+		},
+	}
+	a = newJournalRuntimeAgent(t, provider)
+	mu.Lock()
+	gateFile = filepath.Join(a.configSnapshot().Workspace, "release-build")
+	mu.Unlock()
+	sub, err := a.Watch(context.Background(), protocol.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	submitChildRuntimeTestInput(t, a, "initial-run", "start the long build")
+	// Wait until the Bash tool starts running.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case u := <-sub.Updates():
+			if u.Type == protocol.UpdateStream && u.Event != nil && u.Event.Kind == protocol.EventToolStarted {
+				goto sendSteer1
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Bash to start")
+		}
+	}
+sendSteer1:
+	time.Sleep(120 * time.Millisecond)
+	submitChildRuntimeTestInput(t, a, "steer-1", "steer one")
+	select {
+	case <-sawSteer1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("steer one was not delivered promptly while foreground Bash was running")
+	}
+
+	// Turn should now wait in PhaseWaitingProcesses with the promoted command visible in BackgroundProcesses.
+	waitUntil := time.After(5 * time.Second)
+	for {
+		snap, err := a.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap.Busy && snap.Phase == protocol.PhaseWaitingProcesses && len(snap.BackgroundProcesses) == 1 && snap.BackgroundProcesses[0].Description == "long build" {
+			break
+		}
+		select {
+		case <-waitUntil:
+			t.Fatalf("expected PhaseWaitingProcesses with active background process, got busy=%v phase=%s bg=%+v", snap.Busy, snap.Phase, snap.BackgroundProcesses)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+
+	// Second steer while waiting should still be answered immediately without ending the turn.
+	submitChildRuntimeTestInput(t, a, "steer-2", "steer two")
+	select {
+	case <-sawSteer2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("steer two was not delivered during PhaseWaitingProcesses")
+	}
+
+	// Let the backgrounded command exit; the turn should receive its completion and finish cleanly.
+	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	finishDeadline := time.After(10 * time.Second)
+	for {
+		snap, err := a.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !snap.Busy && snap.Phase == protocol.PhaseIdle && len(snap.BackgroundProcesses) == 0 {
+			break
+		}
+		select {
+		case <-finishDeadline:
+			t.Fatalf("turn did not finish after promoted process exited: busy=%v phase=%s bg=%+v", snap.Busy, snap.Phase, snap.BackgroundProcesses)
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+	mu.Lock()
+	gotCompletion := sawCompletion
+	steps := step
+	msgs := append([]string(nil), step4Messages...)
+	mu.Unlock()
+	if !gotCompletion {
+		t.Fatalf("model did not receive background process completion before turn ended (steps=%d, step4=%v)", steps, msgs)
+	}
+}
+
+func TestExplicitBackgroundBashDoesNotHoldTurnOpen(t *testing.T) {
+	var step atomic.Int32
+	provider := &childRuntimeTestProvider{
+		name: "explicit-bg-no-hold",
+		stream: func(_ context.Context, _ llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+			if step.Add(1) == 1 {
+				args, _ := json.Marshal(map[string]any{"command": "sleep 30", "background": true, "description": "dev server"})
+				return llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "bg-1", Type: "function", Function: llm.Function{Name: "Bash", Arguments: llm.ArgumentsJSON(args)}}}, FinishReason: "tool_calls"}, nil
+			}
+			return llm.StreamResult{Text: "server started", FinishReason: "stop"}, nil
+		},
+	}
+	a := newJournalRuntimeAgent(t, provider)
+	submitChildRuntimeTestInput(t, a, "start-server", "start dev server")
+
+	deadline := time.After(5 * time.Second)
+	for {
+		snap, err := a.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !snap.Busy && snap.Phase == protocol.PhaseIdle && snap.LastTurn != nil && snap.LastTurn.Status == protocol.TurnSucceeded {
+			if len(snap.BackgroundProcesses) != 1 || snap.BackgroundProcesses[0].Description != "dev server" || snap.BackgroundProcesses[0].WaitOnTurn {
+				t.Fatalf("unexpected background processes on idle snapshot: %+v", snap.BackgroundProcesses)
+			}
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("turn held open by explicit background=true process: busy=%v phase=%s bg=%+v", snap.Busy, snap.Phase, snap.BackgroundProcesses)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+}
+
+func TestFollowupHeadBlocksSteerPromotion(t *testing.T) {
+	var step atomic.Int32
+	sawToolResult := make(chan string, 1)
+	provider := &childRuntimeTestProvider{
+		name: "followup-blocks-steer",
+		stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+			switch step.Add(1) {
+			case 1:
+				args, _ := json.Marshal(map[string]any{"command": "sleep 0.35 && printf completed"})
+				return llm.StreamResult{ToolCalls: []llm.ToolCall{{ID: "bash-1", Type: "function", Function: llm.Function{Name: "Bash", Arguments: llm.ArgumentsJSON(args)}}}, FinishReason: "tool_calls"}, nil
+			case 2:
+				for _, m := range req.Messages {
+					if m.Role == "tool" {
+						sawToolResult <- fmt.Sprint(m.Content)
+					}
+				}
+				return llm.StreamResult{Text: "first done", FinishReason: "stop"}, nil
+			default:
+				return llm.StreamResult{Text: "followup done", FinishReason: "stop"}, nil
+			}
+		},
+	}
+	a := newJournalRuntimeAgent(t, provider)
+	sub, err := a.Watch(context.Background(), protocol.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	submitChildRuntimeTestInput(t, a, "init", "run command")
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case u := <-sub.Updates():
+			if u.Type == protocol.UpdateStream && u.Event != nil && u.Event.Kind == protocol.EventToolStarted {
+				goto queueInputs
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Bash to start")
+		}
+	}
+queueInputs:
+	for _, tc := range []struct {
+		id       protocol.InputID
+		text     string
+		strategy protocol.InputStrategy
+	}{
+		{id: "fu-1", text: "wait until done", strategy: protocol.InputFollowup},
+		{id: "st-1", text: "later steer", strategy: protocol.InputSteer},
+	} {
+		cmd := protocol.NewSubmitInput(protocol.CommandID("cmd-"+tc.id), protocol.SessionID(a.SessionID()), tc.id, tc.text, tc.strategy)
+		if r, err := a.Submit(context.Background(), cmd); err != nil || r.Rejected() {
+			t.Fatalf("submit %s: %+v %v", tc.id, r, err)
+		}
+	}
+	select {
+	case content := <-sawToolResult:
+		if strings.Contains(content, "Moved to background") || !strings.Contains(content, "completed") {
+			t.Fatalf("steer overtook followup and promoted Bash prematurely: %q", content)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Bash result")
 	}
 }

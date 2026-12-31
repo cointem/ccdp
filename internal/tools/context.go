@@ -39,6 +39,9 @@ type Context struct {
 	// Progress is display-only; lifecycle facts are acknowledged by the session owner.
 	ProcessProgress func(protocol.ProcessProgress, string)
 	ProcessEvent    func(protocol.ProcessEvent) (string, error)
+	// SteerWake reports whether a head-of-queue user steer is ready to consume
+	// and otherwise returns a broadcast channel closed on the next queue update.
+	SteerWake func() (pending bool, ch <-chan struct{})
 	// Resources owns the session's file state and process handles.
 	Resources *Resources
 	// ReplaceTodos commits a validated task replacement through the session owner.
@@ -122,6 +125,13 @@ func (c *Context) processInputLimit() int {
 		return c.ProcessInputLimit
 	}
 	return DefaultProcessInputLimit
+}
+
+func (c *Context) steerWake() (bool, <-chan struct{}) {
+	if c == nil || c.SteerWake == nil {
+		return false, nil
+	}
+	return c.SteerWake()
 }
 
 // checkResources verifies that the invocation is still attached to its

@@ -85,13 +85,28 @@ func startCommand(ctx *Context) (string, error) {
 		return "", e
 	}
 	if !background {
-		if err := mp.waitForeground(ctx); err != nil {
+		yielded, err := mp.waitForeground(ctx)
+		if err != nil {
 			_, _, stopErr := mp.stop()
 			out, _ := mp.view(ctx, id, 0, 8192)
 			if stopErr != nil {
 				return out, fmt.Errorf("%w; stopping command: %v", err, stopErr)
 			}
 			return out, err
+		}
+		if yielded {
+			promoted, promoteErr := mp.promoteToBackground()
+			if promoteErr != nil {
+				_, _, stopErr := mp.stop()
+				out, _ := mp.view(ctx, id, 0, 8192)
+				if stopErr != nil {
+					return out, fmt.Errorf("%w; stopping command: %v", promoteErr, stopErr)
+				}
+				return out, promoteErr
+			}
+			if promoted {
+				return mp.viewWithNote(ctx, id, 0, 8192, false, "Moved to background to deliver a queued user message; command is still running and its completion will be delivered automatically. Use Process(action=\"stop\") to terminate it.")
+			}
 		}
 	}
 	out, err := mp.view(ctx, id, 0, 8192)
@@ -148,8 +163,12 @@ func (*ProcessTool) Execute(ctx *Context, args map[string]any) (Result, error) {
 		}
 		switch StringArg(ctx.Args, "action", "") {
 		case "wait":
-			if err := mp.waitForeground(ctx); err != nil {
+			yielded, err := mp.waitForeground(ctx)
+			if err != nil {
 				return "", err
+			}
+			if yielded {
+				return mp.viewWithNote(ctx, id, 0, 8192, false, "Wait yielded to deliver a queued user message; command is still running in the background.")
 			}
 			out, err := mp.view(ctx, id, 0, 8192)
 			return out, err
@@ -207,9 +226,13 @@ func (mp *managedProcess) view(ctx *Context, id string, offset, limit int) (stri
 	return mp.viewResult(ctx, id, offset, limit, false)
 }
 
+func (mp *managedProcess) viewResult(ctx *Context, id string, offset, limit int, releasing bool) (string, error) {
+	return mp.viewWithNote(ctx, id, offset, limit, releasing, "")
+}
+
 // Releasing views describe the state after the caller removes the handle/log,
 // rather than advertising a continuation that cannot work once stop returns.
-func (mp *managedProcess) viewResult(ctx *Context, id string, offset, limit int, releasing bool) (string, error) {
+func (mp *managedProcess) viewWithNote(ctx *Context, id string, offset, limit int, releasing bool, runningNote string) (string, error) {
 	call := ctx.Context
 	if call == nil {
 		call = context.Background()
@@ -250,6 +273,12 @@ func (mp *managedProcess) viewResult(ctx *Context, id string, offset, limit int,
 		if reason != "" {
 			v.Status = reason
 		}
+	}
+	if !exited && runningNote != "" {
+		if v.Warning != "" {
+			v.Warning += " "
+		}
+		v.Warning += runningNote
 	}
 	if logErr != nil {
 		v.Warning = "log write failed: " + logErr.Error()
@@ -427,9 +456,10 @@ func (b *processBuffer) Tail(limit int) []byte {
 	return out
 }
 
-// Output wakes the display, never the model. The tool result settles only
-// after exit (including its final output drain) or invocation cancellation.
-func (mp *managedProcess) waitForeground(ctx *Context) error {
+// Output wakes the display, never the model. The tool result settles after
+// exit (including its final output drain), invocation cancellation, or a
+// head-of-queue user steer requesting an early yield.
+func (mp *managedProcess) waitForeground(ctx *Context) (bool, error) {
 	call := ctx.Context
 	if call == nil {
 		call = context.Background()
@@ -473,14 +503,29 @@ func (mp *managedProcess) waitForeground(ctx *Context) error {
 	}
 	for {
 		select {
-		case <-call.Done():
-			return call.Err()
 		case <-mp.done:
 			flush()
 			mp.mu.Lock()
 			err := mp.persistErr
 			mp.mu.Unlock()
-			return err
+			return false, err
+		default:
+		}
+		pending, steerCh := ctx.steerWake()
+		if pending {
+			flush()
+			return true, nil
+		}
+		select {
+		case <-call.Done():
+			return false, call.Err()
+		case <-mp.done:
+			flush()
+			mp.mu.Lock()
+			err := mp.persistErr
+			mp.mu.Unlock()
+			return false, err
+		case <-steerCh:
 		case <-ticker.C:
 			flush()
 		}

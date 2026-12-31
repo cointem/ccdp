@@ -142,6 +142,9 @@ func (m *Model) composeChrome() frameChrome {
 		if pending := m.renderPendingInputs(); pending != "" {
 			c.input = pending + "\n" + c.input
 		}
+		if bg := m.renderBackgroundProcesses(); bg != "" {
+			c.input = bg + "\n" + c.input
+		}
 	}
 	if !m.hasSnapshot {
 		if state := base.renderPersistentStatus(); state != "" {

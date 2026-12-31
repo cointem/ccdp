@@ -52,6 +52,7 @@ type ProcessInfo struct {
 	Command     string `json:"command"`
 	Description string `json:"description,omitempty"`
 	Background  bool   `json:"background,omitempty"`
+	WaitOnTurn  bool   `json:"wait_on_turn,omitempty"`
 	Cwd         string `json:"cwd"`
 	Environment string `json:"environment"`
 }
