@@ -665,3 +665,96 @@ func TestGenerationSlashCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryCommandShowsSuccessReportAndDeduplicatedError(t *testing.T) {
+	base := time.Unix(500, 0)
+	prevNow := now
+	now = func() time.Time { return base }
+	defer func() { now = prevNow }()
+
+	m := sugModel()
+	// 1. Successful /memory extract displays its output report.
+	_, teaCmd := m.runCommand("/memory extract")
+	if teaCmd == nil {
+		t.Fatal("expected tea.Cmd for /memory extract")
+	}
+	teaCmd()
+	submits := m.client.(*recordingClient).submits
+	okID := submits[len(submits)-1].ID
+	m.applyReceipt(protocol.Receipt{CommandID: okID, SessionID: protocol.SessionID(m.sessionID), Status: protocol.ReceiptScheduled, OperationID: protocol.OperationID(okID)}, "")
+	m.applyReceipt(protocol.Receipt{CommandID: okID, SessionID: protocol.SessionID(m.sessionID), Status: protocol.ReceiptApplied, OperationID: protocol.OperationID(okID)}, "")
+	m.handleProtocolEvent(protocol.EventView{
+		SessionID: protocol.SessionID(m.sessionID),
+		Kind:      protocol.EventToolResult,
+		Tool:      &protocol.ToolView{ID: protocol.CallID(okID), Name: "memory", Status: "success", Output: "Remembered 2 notes from completed history."},
+	})
+	if len(m.reports) != 1 || m.reports[0].kind != "system" || !strings.Contains(m.reports[0].text, "Remembered 2 notes") {
+		t.Fatalf("expected memory success report in TUI, got %+v", m.reports)
+	}
+
+	// 2. Failed /memory extract emits exactly 1 error report (no empty-query-result,
+	// no duplicate EventError), does not set turnFailed, and expires its status notice after 8s.
+	_, teaCmd = m.runCommand("/memory extract")
+	teaCmd()
+	submits = m.client.(*recordingClient).submits
+	failID := submits[len(submits)-1].ID
+	m.applyReceipt(protocol.Receipt{CommandID: failID, SessionID: protocol.SessionID(m.sessionID), Status: protocol.ReceiptScheduled, OperationID: protocol.OperationID(failID)}, "")
+	m.applyReceipt(protocol.Receipt{
+		CommandID:   failID,
+		SessionID:   protocol.SessionID(m.sessionID),
+		Status:      protocol.ReceiptRejected,
+		OperationID: protocol.OperationID(failID),
+		Error:       &protocol.CommandError{Code: protocol.ErrorInternal, Message: "invalid memory extraction: unexpected EOF"},
+	}, "")
+	m.handleProtocolEvent(protocol.EventView{
+		SessionID: protocol.SessionID(m.sessionID),
+		Kind:      protocol.EventToolResult,
+		Tool:      &protocol.ToolView{ID: protocol.CallID(failID), Name: "memory", Status: "error", Output: ""},
+	})
+	m.handleProtocolEvent(protocol.EventView{
+		SessionID: protocol.SessionID(m.sessionID),
+		Kind:      protocol.EventError,
+		Text:      "memory: invalid memory extraction: unexpected EOF",
+	})
+
+	errReports := 0
+	for _, r := range m.reports {
+		if r.kind == "error" {
+			errReports++
+		}
+	}
+	if errReports != 1 {
+		t.Fatalf("expected exactly 1 error report for failed /memory extract, got %d: %+v", errReports, m.reports)
+	}
+	if m.turnFailed {
+		t.Fatal("non-turn slash command error should not mark turnFailed")
+	}
+
+	var errNotice *Notice
+	for i := range m.notices {
+		if m.notices[i].CommandID == failID && m.notices[i].Severity == NoticeError {
+			errNotice = &m.notices[i]
+			break
+		}
+	}
+	if errNotice == nil {
+		t.Fatalf("expected NoticeError for failed command, notices=%+v", m.notices)
+	}
+	if errNotice.Sticky {
+		t.Fatalf("expected command NoticeError to auto-expire, got Sticky=true: %+v", errNotice)
+	}
+	if got := errNotice.ExpiresAt.Sub(errNotice.CreatedAt); got != errorNoticeDuration {
+		t.Fatalf("NoticeError TTL = %v, want %v", got, errorNoticeDuration)
+	}
+
+	// 3. Submitting a new slash command immediately retires the previous error notice.
+	_, nextCmd := m.runCommand("/compact")
+	if nextCmd == nil {
+		t.Fatal("expected tea.Cmd for /compact")
+	}
+	for _, n := range m.notices {
+		if n.CommandID == failID {
+			t.Fatalf("new slash command did not retire previous error notice: %+v", n)
+		}
+	}
+}

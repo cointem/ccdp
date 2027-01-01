@@ -30,9 +30,15 @@ type anthropicThinking struct {
 
 // anthropicOutputConfig carries the request-level output controls; effort is
 // the API-side reasoning depth (low|medium|high|max) paired with the
-// effort-2025-11-24 beta header.
+// effort-2025-11-24 beta header, and format carries structured JSON output.
 type anthropicOutputConfig struct {
-	Effort string `json:"effort,omitempty"`
+	Effort string                 `json:"effort,omitempty"`
+	Format *anthropicOutputFormat `json:"format,omitempty"`
+}
+
+type anthropicOutputFormat struct {
+	Type   string         `json:"type"`
+	Schema map[string]any `json:"schema"`
 }
 
 // anthropicTool is an Anthropic function tool declaration.
@@ -104,9 +110,9 @@ func anthropicEffort(effort string) string {
 // native catalog requests, which require the inline-tools beta from request one.
 func anthropicBetaHeader(body []byte) string {
 	var doc struct {
-		Tools     []anthropicTool  `json:"tools"`
-		Thinking  *json.RawMessage `json:"thinking"`
-		OutputCfg *json.RawMessage `json:"output_config"`
+		Tools     []anthropicTool        `json:"tools"`
+		Thinking  *json.RawMessage       `json:"thinking"`
+		OutputCfg *anthropicOutputConfig `json:"output_config"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return ""
@@ -121,7 +127,7 @@ func anthropicBetaHeader(body []byte) string {
 	if doc.Thinking != nil {
 		betas = append(betas, anthropicInterleavedThinkingBeta)
 	}
-	if doc.OutputCfg != nil {
+	if doc.OutputCfg != nil && doc.OutputCfg.Effort != "" {
 		betas = append(betas, anthropicEffortBeta)
 	}
 	return strings.Join(betas, ", ")
@@ -430,6 +436,15 @@ func (c *Client) anthropicBody(req CompletionRequest) ([]byte, error) {
 		br.OutputCfg = &anthropicOutputConfig{Effort: effort}
 	} else if req.Thinking != nil && req.Thinking.Type == "enabled" {
 		br.Thinking = &anthropicThinking{Type: "adaptive"}
+	}
+	if rf := c.activeResponseFormat(req); rf != nil {
+		if br.OutputCfg == nil {
+			br.OutputCfg = &anthropicOutputConfig{}
+		}
+		br.OutputCfg.Format = &anthropicOutputFormat{
+			Type:   "json_schema",
+			Schema: rf.Schema,
+		}
 	}
 	br.Temperature = req.Temperature
 	br.TopP = req.TopP

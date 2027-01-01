@@ -261,9 +261,61 @@ func ConsolidationInput(now time.Time, projectSnapshot, userSnapshot []Entry, pr
 	return string(input), nil
 }
 
+// ConsolidationSchema returns the JSON Schema constraining memory consolidation output.
+func ConsolidationSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"merges", "updates", "retires"},
+		"properties": map[string]any{
+			"merges": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"target_id", "source_ids", "title", "kind", "body"},
+					"properties": map[string]any{
+						"target_id":  map[string]any{"type": "string"},
+						"source_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"title":      map[string]any{"type": "string"},
+						"kind":       map[string]any{"type": "string", "enum": []string{"feedback", "project", "reference"}},
+						"body":       map[string]any{"type": "string"},
+					},
+				},
+			},
+			"updates": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"id", "title", "kind", "body"},
+					"properties": map[string]any{
+						"id":    map[string]any{"type": "string"},
+						"title": map[string]any{"type": "string"},
+						"kind":  map[string]any{"type": "string", "enum": []string{"feedback", "project", "reference"}},
+						"body":  map[string]any{"type": "string"},
+					},
+				},
+			},
+			"retires": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"id", "reason"},
+					"properties": map[string]any{
+						"id":     map[string]any{"type": "string"},
+						"reason": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	}
+}
+
 func ParseConsolidation(text string) (ConsolidationPlan, error) {
 	var plan ConsolidationPlan
-	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder := json.NewDecoder(strings.NewReader(unwrapJSONFence(text)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&plan); err != nil {
 		return ConsolidationPlan{}, fmt.Errorf("invalid memory consolidation: %w", err)

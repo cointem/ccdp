@@ -35,6 +35,28 @@ func (m *Model) hasTurnError(turnID protocol.TurnID, text string) bool {
 	return false
 }
 
+// hasRecentCommandError reports whether a non-turn EventError duplicates a
+// command rejection report that applyReceipt just appended for the same failure.
+func (m *Model) hasRecentCommandError(turnID protocol.TurnID, text string) bool {
+	if turnID != "" || strings.TrimSpace(text) == "" || len(m.reports) == 0 {
+		return false
+	}
+	reason := strings.TrimSpace(text)
+	if _, after, ok := strings.Cut(reason, ": "); ok && strings.TrimSpace(after) != "" {
+		reason = strings.TrimSpace(after)
+	}
+	for i := len(m.reports) - 1; i >= 0 && i >= len(m.reports)-3; i-- {
+		r := m.reports[i]
+		if r.kind != "error" {
+			continue
+		}
+		if r.text == text || strings.HasSuffix(r.text, ": "+reason) {
+			return true
+		}
+	}
+	return false
+}
+
 // Replace the live error report with its durable row without printing it a
 // second time. Matching both turn and source preserves equal errors in other
 // turns and distinct diagnostics from the same turn.
@@ -141,7 +163,7 @@ func (m *Model) applyQueryReport(msg queryReportMsg) {
 	if msg.err != nil {
 		m.consumeForkQuery(msg.commandID)
 		m.addReport(historyCell{kind: "error", text: "query failed: " + msg.err.Error(), reportID: msg.commandID.String()})
-		m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "query failed: " + msg.err.Error(), Sticky: true})
+		m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "query failed: " + msg.err.Error(), Sticky: false})
 	} else if msg.report.Kind == protocol.QueryHooks {
 		var report protocol.HooksReport
 		if err := json.Unmarshal([]byte(msg.report.Text), &report); err == nil {

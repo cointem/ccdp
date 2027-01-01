@@ -176,6 +176,16 @@ type ThinkingConfig struct {
 	Type string `json:"type"`
 }
 
+// ResponseFormat requests JSON Schema structured output on wires that support
+// it (Chat Completions response_format, Responses text.format, and Anthropic
+// Messages output_config.format). Endpoints that reject the structured-output
+// parameter fall back to prompt-only generation automatically.
+type ResponseFormat struct {
+	Name   string         `json:"name"`
+	Schema map[string]any `json:"schema"`
+	Strict bool           `json:"strict,omitempty"`
+}
+
 // CompletionRequest is the provider-neutral prepared request, including internal
 // prompt metadata. Each adapter projects it into its own API request body.
 type CompletionRequest struct {
@@ -190,10 +200,11 @@ type CompletionRequest struct {
 	// Anthropic replaces that message with these cache-aware blocks and keeps
 	// subsequent system messages as session context. Other wires use Messages.
 	// Empty means all system messages are rendered directly from Messages.
-	SystemBlocks []SystemBlock `json:"system_blocks,omitempty"`
-	Tools        []ToolDef     `json:"tools,omitempty"`
-	Temperature  *float64      `json:"temperature,omitempty"`
-	TopP         *float64      `json:"top_p,omitempty"`
-	MaxTokens    *int          `json:"max_tokens,omitempty"`
-	Stream       bool          `json:"stream"`
+	SystemBlocks   []SystemBlock   `json:"system_blocks,omitempty"`
+	Tools          []ToolDef       `json:"tools,omitempty"`
+	ResponseFormat *ResponseFormat `json:"response_format,omitempty"`
+	Temperature    *float64        `json:"temperature,omitempty"`
+	TopP           *float64        `json:"top_p,omitempty"`
+	MaxTokens      *int            `json:"max_tokens,omitempty"`
+	Stream         bool            `json:"stream"`
 }

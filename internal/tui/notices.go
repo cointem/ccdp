@@ -57,6 +57,7 @@ type noticeTickMsg struct{ at time.Time }
 
 const (
 	shortNoticeDuration = 4 * time.Second
+	errorNoticeDuration = 8 * time.Second
 	noticeTickInterval  = 250 * time.Millisecond
 )
 
@@ -87,7 +88,11 @@ func (m *noticeStore) add(notice Notice) {
 		notice.Severity = NoticeInfo
 	}
 	if notice.ExpiresAt.IsZero() && !notice.Sticky {
-		notice.ExpiresAt = notice.CreatedAt.Add(shortNoticeDuration)
+		ttl := shortNoticeDuration
+		if notice.Severity == NoticeError || notice.Severity == NoticeWarning {
+			ttl = errorNoticeDuration
+		}
+		notice.ExpiresAt = notice.CreatedAt.Add(ttl)
 	}
 	// The same operation can emit a preview and a receipt. Replace an existing
 	// notice for that owner so the user sees one coherent lifecycle.
@@ -287,9 +292,7 @@ type operationStore struct {
 }
 
 func (m *Model) registerOperation(cmd protocol.Command, purpose string) {
-	if cmd.Type == protocol.CommandSubmitInput || cmd.Input != nil {
-		m.retireTerminalErrorNotices(cmd.ID)
-	}
+	m.retireTerminalErrorNotices(cmd.ID)
 	m.operationStore.register(cmd, purpose)
 }
 

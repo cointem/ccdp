@@ -53,7 +53,15 @@ type responsesBodyRequest struct {
 }
 
 type responsesText struct {
-	Verbosity string `json:"verbosity"`
+	Verbosity string               `json:"verbosity,omitempty"`
+	Format    *responsesTextFormat `json:"format,omitempty"`
+}
+
+type responsesTextFormat struct {
+	Type   string         `json:"type"`
+	Name   string         `json:"name"`
+	Schema map[string]any `json:"schema"`
+	Strict bool           `json:"strict,omitempty"`
 }
 
 type responsesReason struct {
@@ -206,6 +214,17 @@ func (c *Client) responsesBody(req CompletionRequest) ([]byte, error) {
 	br.Tools = responsesTools(req.Tools)
 	if req.Verbosity != "" {
 		br.Text = &responsesText{Verbosity: req.Verbosity}
+	}
+	if rf := c.activeResponseFormat(req); rf != nil {
+		if br.Text == nil {
+			br.Text = &responsesText{}
+		}
+		br.Text.Format = &responsesTextFormat{
+			Type:   "json_schema",
+			Name:   responseFormatName(rf.Name),
+			Schema: rf.Schema,
+			Strict: rf.Strict,
+		}
 	}
 	if req.ReasoningEffort != "" {
 		br.Reasoning = &responsesReason{Effort: req.ReasoningEffort}

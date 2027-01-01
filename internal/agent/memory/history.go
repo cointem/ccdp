@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ccdp/internal/config"
+	"ccdp/internal/llm"
 	"ccdp/internal/projectmemory"
 	"ccdp/internal/session"
 	"ccdp/internal/session/archive"
@@ -108,7 +109,11 @@ func (s *Service) ExtractHistoryMode(ctx context.Context, cfg config.Config, sou
 	if err := requestCtx.Err(); err != nil {
 		return "", err
 	}
-	result, err := s.host.StreamMaintenance(requestCtx, cfg, projectmemory.ExtractionPrompt, input)
+	result, err := s.host.StreamMaintenance(requestCtx, cfg, projectmemory.ExtractionPrompt, input, &llm.ResponseFormat{
+		Name:   "memory_extraction",
+		Schema: projectmemory.ExtractionSchema(),
+		Strict: true,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +224,11 @@ func (s *Service) ConsolidateMode(ctx context.Context, cfg config.Config, dryRun
 	if err := requestCtx.Err(); err != nil {
 		return "", err
 	}
-	result, err := s.host.StreamMaintenance(requestCtx, cfg, projectmemory.ConsolidationPrompt, input)
+	result, err := s.host.StreamMaintenance(requestCtx, cfg, projectmemory.ConsolidationPrompt, input, &llm.ResponseFormat{
+		Name:   "memory_consolidation",
+		Schema: projectmemory.ConsolidationSchema(),
+		Strict: true,
+	})
 	if err != nil {
 		return "", err
 	}

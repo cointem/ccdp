@@ -12,11 +12,23 @@ type chatBodyRequest struct {
 	Model           string               `json:"model"`
 	Messages        []chatRequestMessage `json:"messages"`
 	Tools           []ToolDef            `json:"tools,omitempty"`
+	ResponseFormat  *chatResponseFormat  `json:"response_format,omitempty"`
 	Temperature     *float64             `json:"temperature,omitempty"`
 	TopP            *float64             `json:"top_p,omitempty"`
 	MaxTokens       *int                 `json:"max_tokens,omitempty"`
 	Stream          bool                 `json:"stream"`
 	StreamOptions   *chatStreamOptions   `json:"stream_options,omitempty"`
+}
+
+type chatResponseFormat struct {
+	Type       string          `json:"type"`
+	JSONSchema *chatJSONSchema `json:"json_schema,omitempty"`
+}
+
+type chatJSONSchema struct {
+	Name   string         `json:"name"`
+	Schema map[string]any `json:"schema"`
+	Strict bool           `json:"strict,omitempty"`
 }
 
 type chatStreamOptions struct {
@@ -58,9 +70,21 @@ func (c *Client) chatBody(req CompletionRequest) ([]byte, error) {
 		}
 		messages = append(messages, wire)
 	}
+	var responseFormat *chatResponseFormat
+	if rf := c.activeResponseFormat(req); rf != nil {
+		responseFormat = &chatResponseFormat{
+			Type: "json_schema",
+			JSONSchema: &chatJSONSchema{
+				Name:   responseFormatName(rf.Name),
+				Schema: rf.Schema,
+				Strict: rf.Strict,
+			},
+		}
+	}
 	return json.Marshal(chatBodyRequest{
 		Thinking: req.Thinking, ReasoningEffort: req.ReasoningEffort, Verbosity: req.Verbosity,
-		Model: req.Model, Messages: messages, Tools: req.Tools, Temperature: req.Temperature,
-		TopP: req.TopP, MaxTokens: req.MaxTokens, Stream: req.Stream, StreamOptions: streamOptions,
+		Model: req.Model, Messages: messages, Tools: req.Tools, ResponseFormat: responseFormat,
+		Temperature: req.Temperature, TopP: req.TopP, MaxTokens: req.MaxTokens,
+		Stream: req.Stream, StreamOptions: streamOptions,
 	})
 }

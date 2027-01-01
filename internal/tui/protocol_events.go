@@ -150,6 +150,10 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 			}
 			text := codingReport(strings.TrimSpace(ev.Tool.Output))
 			if text == "" {
+				if kind == "error" {
+					delete(m.operationReports, protocol.CommandID(ev.Tool.ID.String()))
+					return
+				}
 				text = "(empty query result)"
 			}
 			m.addReport(historyCell{kind: kind, text: text, reportID: ev.Tool.ID.String()})
@@ -166,14 +170,16 @@ func (m *Model) handleProtocolEvent(ev protocol.EventView) {
 		}
 		// The transcript owns the error explanation. A sticky notice with the
 		// same body would repeat it indefinitely above the composer.
-		if !m.hasTurnError(ev.TurnID, text) {
+		if !m.hasTurnError(ev.TurnID, text) && !m.hasRecentCommandError(ev.TurnID, text) {
 			id := ""
 			if ev.TurnID != "" {
 				id = fmt.Sprintf("error-event:%q:%q", canonicalUITurn(ev.TurnID), text)
 			}
 			m.addReport(historyCell{kind: "error", text: text, turnID: ev.TurnID, reportID: id})
 		}
-		m.turnFailed = true
+		if ev.TurnID != "" || m.busy {
+			m.turnFailed = true
+		}
 	case protocol.EventApprovalRequest:
 		if ev.Approval != nil {
 			m.clearDecisionNotices()

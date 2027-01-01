@@ -710,8 +710,15 @@ func (a *Agent) publishCommandReceipt(cmd protocol.Command, status protocol.Rece
 	}
 	view := a.stateLocked()
 	state := protocol.Update{Type: protocol.UpdateState, Cursor: protocol.Cursor{LogSeq: r.Revision.LogSeq, ViewGeneration: r.Revision.ViewGeneration}, Revision: r.Revision, State: &view, Catalog: a.catalogUpdateLocked()}
-	terminal := protocol.Update{Type: protocol.UpdateReceipt, Cursor: state.Cursor, Revision: r.Revision, Receipt: &r}
-	a.enqueueViewsLocked(state, terminal)
+	if isBackgroundAutoMemoryCommand(cmd) {
+		// Background memory maintenance is not user-initiated; keep its terminal
+		// receipt in durable state/inbox without pushing noisy rejection banners
+		// onto attached UI streams.
+		a.enqueueViewsLocked(state)
+	} else {
+		terminal := protocol.Update{Type: protocol.UpdateReceipt, Cursor: state.Cursor, Revision: r.Revision, Receipt: &r}
+		a.enqueueViewsLocked(state, terminal)
+	}
 	if drain {
 		a.turn.busy = true
 		a.turn.workStartedAt = time.Now()
@@ -1202,7 +1209,11 @@ func (a *Agent) settleOperation(result operationCompleted) {
 	}
 	seq := a.currentTurnSeq()
 	finalReceipt, drain := a.completeCommand(cmd, receiptStatus, protocol.OperationID(cmd.ID), commandErr, completion, output, owner)
-	if finalReceipt.OperationID == "" {
+	if isBackgroundAutoMemoryCommand(cmd) {
+		if err != nil && !isQuietBackgroundMemoryError(err) {
+			a.emitStatus("background memory maintenance failed (will retry later): %v", err)
+		}
+	} else if finalReceipt.OperationID == "" {
 		// Persistence failures clear OperationID; operation failures retain it
 		// and still carry a durable report that clients must receive.
 		reason := "command completion was not persisted"
@@ -1220,6 +1231,21 @@ func (a *Agent) settleOperation(result operationCompleted) {
 	if drain {
 		a.launchQueuedTurn(seq)
 	}
+}
+
+func isBackgroundAutoMemoryCommand(cmd protocol.Command) bool {
+	return cmd.Type == protocol.CommandProjectMemory && cmd.ProjectMemory != nil &&
+		(cmd.ProjectMemory.Action == "extract-auto" || cmd.ProjectMemory.Action == "consolidate-auto")
+}
+
+func isQuietBackgroundMemoryError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "memory settings changed") ||
+		strings.Contains(msg, "is off") ||
+		strings.Contains(msg, "already running")
 }
 
 func (a *Agent) scheduleCompact(cmd protocol.Command) protocol.Receipt {

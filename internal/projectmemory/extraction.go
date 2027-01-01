@@ -201,11 +201,60 @@ func ExtractionInput(sourceID string, projectSnapshot, userSnapshot []Entry, pen
 	return string(input), nil
 }
 
+// ExtractionSchema returns the JSON Schema constraining memory extraction output.
+func ExtractionSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"notes"},
+		"properties": map[string]any{
+			"notes": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"id", "turn_id", "title", "kind", "body"},
+					"properties": map[string]any{
+						"id":      map[string]any{"type": "string"},
+						"turn_id": map[string]any{"type": "string"},
+						"title":   map[string]any{"type": "string"},
+						"kind":    map[string]any{"type": "string", "enum": []string{"feedback", "project", "reference"}},
+						"body":    map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	}
+}
+
+// unwrapJSONFence strips a single surrounding Markdown JSON code fence when a
+// provider falls back to prompt-only output. Any surrounding prose stays intact
+// so strict decoding rejects it.
+func unwrapJSONFence(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, "```") {
+		return text
+	}
+	newline := strings.IndexByte(trimmed, '\n')
+	if newline < 0 {
+		return text
+	}
+	lang := strings.TrimSpace(trimmed[3:newline])
+	if lang != "" && !strings.EqualFold(lang, "json") {
+		return text
+	}
+	body := trimmed[newline+1:]
+	if !strings.HasSuffix(body, "```") {
+		return text
+	}
+	return strings.TrimSpace(strings.TrimSuffix(body, "```"))
+}
+
 func ParseExtraction(text string, pending []HistoryTurn) ([]HistoryNote, error) {
 	var response struct {
 		Notes []HistoryNote `json:"notes"`
 	}
-	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder := json.NewDecoder(strings.NewReader(unwrapJSONFence(text)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&response); err != nil {
 		return nil, fmt.Errorf("invalid memory extraction: %w", err)

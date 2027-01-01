@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +120,7 @@ type Client struct {
 	providerOrigin string
 	// Protocol capability learned for a wire model on this endpoint/account.
 	plainAnthropicTools sync.Map // map[string]struct{}
+	plainResponseFormat sync.Map // map[string]struct{}
 }
 
 // NewClient validates the config and returns a client.
@@ -230,6 +232,7 @@ func (c *Client) StreamWithReasoning(ctx context.Context, req CompletionRequest,
 
 func (c *Client) stream(ctx context.Context, req CompletionRequest, onDelta func(string), onReasoning func(string)) (StreamResult, error) {
 	req.Stream = true
+	hadResponseFormat := c.activeResponseFormat(req) != nil
 	body, err := c.marshalRequestBody(req)
 	if err != nil {
 		return StreamResult{}, fmt.Errorf("llm: marshal request: %w", err)
@@ -247,6 +250,19 @@ func (c *Client) stream(ctx context.Context, req CompletionRequest, onDelta func
 			c.plainAnthropicTools.Store(c.wireModel(req.Model), struct{}{})
 			// Runtime callers journal each HTTP attempt. Return the rejection
 			// as retryable so their next attempt uses the ordinary Messages body.
+			rerr = &RetryableError{Err: rerr}
+			if attempt < c.maxRetries {
+				hadResponseFormat = c.activeResponseFormat(req) != nil
+				body, err = c.marshalRequestBody(req)
+				if err != nil {
+					return result, fmt.Errorf("llm: marshal fallback request: %w", err)
+				}
+			}
+		} else if !emitted && hadResponseFormat && rejectsResponseFormat(rerr) {
+			c.plainResponseFormat.Store(c.wireModel(req.Model), struct{}{})
+			hadResponseFormat = false
+			// Runtime callers journal each HTTP attempt. Return the rejection
+			// as retryable so their next attempt falls back to prompt-only JSON.
 			rerr = &RetryableError{Err: rerr}
 			if attempt < c.maxRetries {
 				body, err = c.marshalRequestBody(req)
@@ -323,6 +339,33 @@ func (c *Client) wireModel(model string) string {
 		return c.cfg.APIModel
 	}
 	return model
+}
+
+func (c *Client) activeResponseFormat(req CompletionRequest) *ResponseFormat {
+	if req.ResponseFormat == nil || len(req.ResponseFormat.Schema) == 0 {
+		return nil
+	}
+	if _, plain := c.plainResponseFormat.Load(c.wireModel(req.Model)); plain {
+		return nil
+	}
+	return req.ResponseFormat
+}
+
+func responseFormatName(name string) string {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		return trimmed
+	}
+	return "response"
+}
+
+var responseFormatRejection = regexp.MustCompile(`(?i)\b(?:response_format|json_schema|text\.format|output_config(?:\.format)?|structured[_\s-]outputs?)\b`)
+
+func rejectsResponseFormat(err error) bool {
+	var rejection *HTTPRejection
+	if !errors.As(err, &rejection) || (rejection.StatusCode != http.StatusBadRequest && rejection.StatusCode != http.StatusUnprocessableEntity) {
+		return false
+	}
+	return responseFormatRejection.MatchString(rejection.Message)
 }
 
 // marshalRequestBody builds the wire-specific request payload.

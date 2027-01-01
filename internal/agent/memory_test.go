@@ -800,6 +800,9 @@ func TestMemoryHistoryExtractionUsesJournalAndDoesNotResurrect(t *testing.T) {
 	var extractions atomic.Int32
 	p := &childRuntimeTestProvider{name: "memory-history", stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
 		if strings.Contains(fmt.Sprint(req.Messages), "Extract only durable project memories") {
+			if req.ResponseFormat == nil || req.ResponseFormat.Name != "memory_extraction" || !req.ResponseFormat.Strict || len(req.ResponseFormat.Schema) == 0 {
+				return llm.StreamResult{}, fmt.Errorf("extraction request missing strict json_schema response_format: %+v", req.ResponseFormat)
+			}
 			extractions.Add(1)
 			return llm.StreamResult{FinishReason: "stop", Text: `{"notes":[{"turn_id":"turn-1","title":"Testing","kind":"feedback","body":"Integration tests require the local Redis instance."}]}`}, nil
 		}
@@ -1068,6 +1071,9 @@ func TestMemoryConsolidateDryRunApplyAndConflict(t *testing.T) {
 		if !strings.Contains(fmt.Sprint(req.Messages), "Consolidate durable project memories") {
 			return llm.StreamResult{Text: "ok", FinishReason: "stop"}, nil
 		}
+		if req.ResponseFormat == nil || req.ResponseFormat.Name != "memory_consolidation" || !req.ResponseFormat.Strict || len(req.ResponseFormat.Schema) == 0 {
+			return llm.StreamResult{}, fmt.Errorf("consolidation request missing strict json_schema response_format: %+v", req.ResponseFormat)
+		}
 		calls.Add(1)
 		return llm.StreamResult{
 			FinishReason: "stop",
@@ -1150,5 +1156,64 @@ func TestPathScopedRulesInjectLazilyViaRuntimeContext(t *testing.T) {
 	a.releaseStepContext(step2)
 	if !strings.Contains(req2, `<runtime_context section="rules">`) || !strings.Contains(req2, "Validate every API request.") {
 		t.Fatalf("matched path-scoped rule not injected via runtime_context: %s", req2)
+	}
+}
+
+func TestAutoMemoryFailureEmitsStatusNotError(t *testing.T) {
+	p := &childRuntimeTestProvider{name: "memory-auto-fail", stream: func(_ context.Context, req llm.CompletionRequest, _ func(string)) (llm.StreamResult, error) {
+		if strings.Contains(fmt.Sprint(req.Messages), "Extract only durable project memories") {
+			return llm.StreamResult{}, errors.New("upstream 502 bad gateway")
+		}
+		return llm.StreamResult{Text: "Understood.", FinishReason: "stop"}, nil
+	}}
+	a := newMemoryProviderAgent(t, p, true)
+	submitChildRuntimeTestInput(t, a, "auto-fail-input", "Remember for this project: use gofmt.")
+	waitChildRuntimeTestIdle(t, a)
+
+	sub, err := a.Watch(context.Background(), protocol.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	// Drain initial snapshot.
+	select {
+	case <-sub.Updates():
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing initial snapshot")
+	}
+
+	cmd := protocol.Command{ID: "extract-auto-fail", Type: protocol.CommandProjectMemory, ProjectMemory: &protocol.ProjectMemoryCommand{Action: "extract-auto"}}
+	if r, err := a.Submit(context.Background(), cmd); err != nil || r.Rejected() {
+		t.Fatalf("submit extract-auto: %+v %v", r, err)
+	}
+	done := waitWorkflowCompleted(t, a, cmd.ID)
+	if done.Outcome == "success" {
+		t.Fatalf("expected failed outcome, got %+v", done)
+	}
+
+	sawStatus := false
+	deadline := time.After(500 * time.Millisecond)
+	for {
+		select {
+		case u, ok := <-sub.Updates():
+			if !ok {
+				goto checked
+			}
+			if u.Receipt != nil && u.Receipt.CommandID == cmd.ID && u.Receipt.Rejected() {
+				t.Fatalf("auto memory failure broadcast rejected receipt to UI: %+v", u.Receipt)
+			}
+			if u.Event != nil && u.Event.Kind == protocol.EventError {
+				t.Fatalf("auto memory failure broadcast EventError to UI: %+v", u.Event)
+			}
+			if u.Event != nil && u.Event.Kind == protocol.EventStatus && strings.Contains(u.Event.Text, "background memory maintenance failed") {
+				sawStatus = true
+			}
+		case <-deadline:
+			goto checked
+		}
+	}
+checked:
+	if !sawStatus {
+		t.Fatal("expected lightweight EventStatus for background memory failure")
 	}
 }

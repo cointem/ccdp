@@ -66,7 +66,7 @@ func (m *Model) submitPreparedCommand(cmd protocol.Command, purpose string) tea.
 	cmd = cloneInputCommand(cmd)
 	m.registerOperation(cmd, purpose)
 	m.beginActivity(cmd.ID, "", ActivitySubmitting, "正在提交", purpose)
-	if commandProducesReport(cmd.Type) {
+	if commandProducesReport(cmd) {
 		if m.operationReports == nil {
 			m.operationReports = make(map[protocol.CommandID]struct{})
 		}
@@ -90,12 +90,24 @@ func (m *Model) submitPreparedCommand(cmd protocol.Command, purpose string) tea.
 	}
 }
 
-func commandProducesReport(kind protocol.CommandType) bool {
-	switch kind {
+func commandProducesReport(cmd protocol.Command) bool {
+	switch cmd.Type {
 	case protocol.CommandExternal,
 		protocol.CommandExport, protocol.CommandInit, protocol.CommandQuery,
-		protocol.CommandRunWorkflow, protocol.CommandFork:
+		protocol.CommandRunWorkflow, protocol.CommandFork,
+		protocol.CommandCompact, protocol.CommandReloadSettings,
+		protocol.CommandTrustProject:
 		return true
+	case protocol.CommandProjectMemory:
+		if cmd.ProjectMemory == nil {
+			return false
+		}
+		switch cmd.ProjectMemory.Action {
+		case "enable", "disable", "readonly", "history-on", "history-off":
+			return false
+		default:
+			return true
+		}
 	default:
 		return false
 	}
@@ -199,7 +211,7 @@ func (m *Model) applyReceipt(receipt protocol.Receipt, purpose string) {
 		if knownOperation && currentOperation {
 			m.finishActivity(receipt.CommandID, OperationActivityPhase(receipt), message)
 			m.clearNotice(receipt.CommandID)
-			m.addNotice(Notice{CommandID: receipt.CommandID, Severity: NoticeError, Text: message, Sticky: true})
+			m.addNotice(Notice{CommandID: receipt.CommandID, Severity: NoticeError, Text: message, Sticky: false})
 		}
 		return
 	}
@@ -305,7 +317,7 @@ func (m *Model) applyCommandError(msg commandErrorMsg) {
 		if m.operationOwnsPresentation(msg.commandID) {
 			m.finishActivity(msg.commandID, ActivityFailed, errorText(msg.err))
 			m.clearNotice(msg.commandID)
-			m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "submit failed: " + errorText(msg.err), Sticky: true})
+			m.addNotice(Notice{CommandID: msg.commandID, Severity: NoticeError, Text: "submit failed: " + errorText(msg.err), Sticky: false})
 		}
 	}
 	delete(m.operationReports, msg.commandID)
@@ -501,7 +513,7 @@ func (m *Model) finishInputOperation(op Operation, outcome protocol.TurnOutcomeS
 			m.finishActivity(op.CommandID, phase, detail)
 			m.clearNotice(op.CommandID)
 			if state == OperationCancelled || !m.hasTurnError(op.TurnID, detail) {
-				m.addNotice(Notice{CommandID: op.CommandID, Severity: NoticeError, Text: message, Sticky: true})
+				m.addNotice(Notice{CommandID: op.CommandID, Severity: NoticeError, Text: message, Sticky: false})
 			}
 		}
 	}

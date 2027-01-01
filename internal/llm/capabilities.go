@@ -261,6 +261,10 @@ func estimateRequestBudget(req CompletionRequest, contextWindow, imageTokenReser
 	// Retired/redefined schemas can remain in provider-native tool updates.
 	// Reserve their cost regardless of which projection the adapter selects.
 	b.SchemaTokens = max(b.SchemaTokens, catalogTokens)
+	if req.ResponseFormat != nil {
+		encoded, _ := json.Marshal(req.ResponseFormat)
+		b.SchemaTokens += EstimateTokens(string(encoded))
+	}
 	b.InputTokens = b.SystemTokens + b.SchemaTokens + b.HistoryTokens + b.ImageTokens + b.MessageMetadataTokens + b.EnvelopeTokens
 	if req.MaxTokens != nil && *req.MaxTokens > 0 {
 		b.ReservedOutputTokens = *req.MaxTokens

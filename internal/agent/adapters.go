@@ -918,7 +918,7 @@ func (h memoryHostAdapter) ReadOwnRecords() ([]session.Record, error) {
 	return h.a.persistenceHandle().Read(session.Beginning)
 }
 
-func (h memoryHostAdapter) StreamMaintenance(ctx context.Context, cfg config.Config, systemPrompt, userInput string) (llm.StreamResult, error) {
+func (h memoryHostAdapter) StreamMaintenance(ctx context.Context, cfg config.Config, systemPrompt, userInput string, responseFormat *llm.ResponseFormat) (llm.StreamResult, error) {
 	h.a.mu.Lock()
 	binding := h.a.modelsState.activeBinding
 	metadata := requestJournalMetadata{
@@ -932,10 +932,11 @@ func (h memoryHostAdapter) StreamMaintenance(ctx context.Context, cfg config.Con
 	}
 	h.a.mu.Unlock()
 	req := llm.CompletionRequest{
-		Model:     binding.model,
-		Stream:    true,
-		MaxTokens: intPtr(4096),
-		Messages:  []llm.ChatMessage{{Role: "system", Content: systemPrompt}, {Role: "user", Content: userInput}},
+		Model:          binding.model,
+		Stream:         true,
+		MaxTokens:      intPtr(4096),
+		ResponseFormat: responseFormat,
+		Messages:       []llm.ChatMessage{{Role: "system", Content: systemPrompt}, {Role: "user", Content: userInput}},
 	}
 	prompt.ApplyGeneration(cfg, &req)
 	call, err := h.a.prepareProviderCall(binding, req)

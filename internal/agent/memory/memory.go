@@ -27,7 +27,7 @@ type Host interface {
 	RootContext() context.Context
 	ConfigSnapshot() config.Config
 	ReadOwnRecords() ([]session.Record, error)
-	StreamMaintenance(ctx context.Context, cfg config.Config, systemPrompt, userInput string) (llm.StreamResult, error)
+	StreamMaintenance(ctx context.Context, cfg config.Config, systemPrompt, userInput string, responseFormat *llm.ResponseFormat) (llm.StreamResult, error)
 	WithSettingsReadLock(fn func(current config.Config) error) error
 	CanRunAutoMaintenance(lastAttempt time.Time) (config.Config, bool)
 	SubmitAutoCommand(ctx context.Context, action string)
