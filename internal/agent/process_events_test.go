@@ -803,6 +803,9 @@ func TestForegroundBashPromotesToBackgroundOnSteerAndHoldsTurn(t *testing.T) {
 		},
 	}
 	a = newJournalRuntimeAgent(t, provider)
+	a.mu.Lock()
+	a.services.cfg.MaxTurns = 6
+	a.mu.Unlock()
 	mu.Lock()
 	gateFile = filepath.Join(a.configSnapshot().Workspace, "release-build")
 	mu.Unlock()

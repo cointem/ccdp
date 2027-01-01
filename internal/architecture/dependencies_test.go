@@ -50,6 +50,11 @@ func fileImports(t *testing.T, path string) []string {
 // cannot acquire resources or synchronize workers.
 func TestExtractedPackageBoundaries(t *testing.T) {
 	noRuntimeOrUI := []string{
+		"agent/coding",
+		"agent/memory",
+		"agent/query",
+		"agent/review",
+		"agent/supervisor",
 		"session/replay",
 		"session/archive",
 		"session/journal",

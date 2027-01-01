@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
+	"ccdp/internal/changes"
 	"ccdp/internal/config"
 	"ccdp/internal/llm"
 	"ccdp/internal/messages"
@@ -63,7 +66,7 @@ func (a *Agent) OpenSession(id string) (*Agent, error) {
 	}
 	opened, err := resumeWithOptions(&cfg, snapshot, opts)
 	if err == nil && cfg.NoSessionPersistence {
-		opened.memory.sessions = a.memorySessionCatalog()
+		opened.services.memorySessions = a.memorySessionCatalog()
 	}
 	return opened, err
 }
@@ -472,4 +475,160 @@ type historyArtifactSource interface {
 
 func (p *sessionPersistence) historyArtifacts() (journal.ArtifactReader, error) {
 	return p.RequestArtifacts()
+}
+
+// Memory sessions retain their own records and child runs, shared by handles
+// opened from the same catalog. Closing one Agent does not invalidate another
+// handle's source. There is no process-global registry or hidden disk persistence.
+type memorySessionCatalog struct {
+	mu       sync.Mutex
+	sessions map[string]*memorySession
+}
+
+type memorySession struct {
+	snapshot *archive.Snapshot
+	coding   *changes.Store
+	children map[protocol.RunID]memoryRunRecords
+}
+
+func (a *Agent) memorySessionCatalog() *memorySessionCatalog {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.services.memorySessions == nil {
+		a.services.memorySessions = &memorySessionCatalog{sessions: make(map[string]*memorySession)}
+	}
+	return a.services.memorySessions
+}
+
+func (a *Agent) retainMemorySession(c *memorySessionCatalog) error {
+	snapshot, err := readMemorySession(a.persistenceHandle())
+	if err != nil {
+		return err
+	}
+	// Coding facts refer to a separate store using plain hashes, not BlobRefs.
+	// Capture it after the log so every recorded reference has its object.
+	savedSession := &memorySession{snapshot: snapshot, coding: a.codingStore().Clone(), children: make(map[protocol.RunID]memoryRunRecords)}
+	for id, saved := range a.services.supervisor.MemoryChildren() {
+		savedSession.children[id] = saved
+	}
+	for _, run := range a.services.supervisor.Directory().Runs() {
+		run.Mu.Lock()
+		if run.Fact.Child.RootSessionID != protocol.SessionID(snapshot.ID) &&
+			run.Fact.Child.ParentSessionID != protocol.SessionID(snapshot.ID) {
+			run.Mu.Unlock()
+			continue
+		}
+		id, child := run.Fact.Child.Run.ID, run.Agent
+		saved := memoryRunRecords{Records: append([]session.Record(nil), run.Memory...), Blobs: run.MemoryBlobs}
+		run.Mu.Unlock()
+		if saved.Records == nil && child != nil {
+			records, artifacts, _, err := child.ReadRunRecords(context.Background())
+			if err != nil {
+				return err
+			}
+			saved.Records = records
+			saved.Blobs, err = copyMemoryArtifacts(records, artifacts)
+			if err != nil {
+				return err
+			}
+		}
+		if saved.Records != nil {
+			savedSession.children[id] = saved
+		}
+	}
+	c.mu.Lock()
+	c.sessions[snapshot.ID] = savedSession
+	c.mu.Unlock()
+	return nil
+}
+
+func retainMemoryPersistence(c *memorySessionCatalog, p *sessionPersistence) error {
+	snapshot, err := readMemorySession(p)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.sessions[snapshot.ID] = &memorySession{snapshot: snapshot}
+	c.mu.Unlock()
+	return nil
+}
+
+func readMemorySession(p *sessionPersistence) (*archive.Snapshot, error) {
+	records, artifacts, _, err := p.ReadSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := archive.FromRecords(records, p.Identity())
+	if err != nil {
+		return nil, err
+	}
+	snapshot.Artifacts = artifacts
+	return snapshot, nil
+}
+
+func copyMemoryArtifacts(records []session.Record, artifacts journal.ArtifactReader) (journal.ArtifactAccess, error) {
+	blobs := journal.NewMemoryArtifacts(session.DefaultMaxBlobBytes)
+	seen := make(map[string]bool)
+	refType := reflect.TypeOf(session.BlobRef{})
+	var copyRefs func(reflect.Value) error
+	copyRefs = func(v reflect.Value) error {
+		if !v.IsValid() {
+			return nil
+		}
+		if v.Type() == refType {
+			ref := v.Interface().(session.BlobRef)
+			if ref.Hash == "" || seen[ref.Hash] {
+				return nil
+			}
+			if artifacts == nil {
+				return fmt.Errorf("session has no artifact source")
+			}
+			data, err := artifacts.Read(ref, session.DefaultMaxBlobBytes)
+			if err != nil {
+				return err
+			}
+			if _, err = blobs.PutContext(context.Background(), data); err != nil {
+				return err
+			}
+			seen[ref.Hash] = true
+			return nil
+		}
+		switch v.Kind() {
+		case reflect.Interface, reflect.Pointer:
+			if !v.IsNil() {
+				return copyRefs(v.Elem())
+			}
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					if err := copyRefs(v.Field(i)); err != nil {
+						return err
+					}
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			if v.Type().Elem().Kind() == reflect.Uint8 {
+				return nil
+			}
+			for i := 0; i < v.Len(); i++ {
+				if err := copyRefs(v.Index(i)); err != nil {
+					return err
+				}
+			}
+		case reflect.Map:
+			iter := v.MapRange()
+			for iter.Next() {
+				if err := copyRefs(iter.Value()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, record := range records {
+		if err := copyRefs(reflect.ValueOf(record.Event)); err != nil {
+			return nil, err
+		}
+	}
+	return blobs, nil
 }
